@@ -1,7 +1,7 @@
 # Smoke CI for the Atum examples.
 #
-# Installs each example from its lock file, typechecks it, and runs the stub
-# smoke tests. The stub tests run entirely in-process: no facilitator, no
+# Installs each reference implementation from its lock file, typechecks it, and
+# runs the stub smoke tests. demos/ is not run here. The stub tests run entirely in-process: no facilitator, no
 # gateway, no testnet, and no funds. The real end-to-end tests are gated behind
 # RUN_REAL_E2E and a funded PRIVATE_KEY and are deliberately not run here.
 #
@@ -51,7 +51,9 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: npm
-          cache-dependency-path: '*/package-lock.json'
+          cache-dependency-path: |
+            reference-implementations/*/package-lock.json
+            reference-implementations/identity/*/package-lock.json
 
       # `npm ci` (not `npm install`) so a lock file that has drifted out of sync
       # with its package.json fails the build instead of being silently rewritten.
