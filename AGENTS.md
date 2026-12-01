@@ -1,12 +1,12 @@
 # AGENTS.md
 
-Atum reference examples for accepting and making payments over **x402**, **MPP**, and the direct Payment Gateway client (**PGC**). Licensed under MIT — see [`LICENSE`](./LICENSE).
+Atum examples for accepting and making payments over **x402**, **MPP**, and the direct Payment Gateway client (**PGC**): one app per job to be done in `jobs/` (each folder is named for its job, such as `x402-accept-payments`), and end-to-end scenarios in `demos/`. Licensed under MIT — see [`LICENSE`](./LICENSE).
 
 **Tested corridor:** Atum supports many corridors ([supported assets](https://docs.atum.xyz/get-started/reference/supported-assets)); the corridor these examples are hardened against is **Base Sepolia USDC ↔ Tempo (Moderato) pathUSD**. The [root README](./README.md) is the source of truth for that hardened corridor and its status; each app's `.env.example` holds the exact chains, assets, and addresses it's wired to. Other supported corridors work but aren't hardened here — prefer the hardened one for anything you need to rely on.
 
 ## Layout
 
-Each app is a standalone npm package (no workspaces). The repo root has a thin orchestration `package.json` (scripts only, no deps) to install/typecheck/test all apps at once — see the [root README](./README.md#running-the-tests). x402 and MPP pair by protocol: an `accept` merchant + a `make` payer. PGC is a client-only path (prepare → sign → submit → collect) and has no merchant pair.
+Each app is a standalone npm package under `jobs/` (no workspaces). The repo root has a thin orchestration `package.json` (scripts only, no deps) to install/typecheck/test all apps at once — see the [root README](./README.md#running-the-tests). x402 and MPP pair by protocol: an `accept` merchant + a `make` payer. PGC is a client-only path (prepare → sign → submit → collect) and has no merchant pair. `x402-pay-non-atum-merchants` pays a merchant that does not use Atum: its payment requests a transfer authorization, which the settlement operator signs from its own tokens and the payer hands to the merchant as an ordinary `exact` payment. Its corridor is Arbitrum Sepolia USDC → Base Sepolia USDC, because the merchant has to be paid on an EVM chain.
 
 | App | Role | Port | Pairs with |
 | --- | --- | --- | --- |
@@ -15,15 +15,18 @@ Each app is a standalone npm package (no workspaces). The repo root has a thin o
 | `mpp-accept-payments` | merchant | 4030 | `mpp-make-payments` |
 | `mpp-make-payments` | payer | — | `mpp-accept-payments` |
 | `pgc-make-payments` | payer | — | — (direct Payment Gateway client) |
+| `x402-pay-non-atum-merchants` | payer | — (its `npm run merchant` uses 4040) | any x402 merchant that doesn't use Atum; requests a transfer authorization |
+
+`demos/` holds end-to-end scenarios built on third-party agents, wallets, and merchants. They are not in the root scripts or CI, and they can move real funds. Each demo's `README.md` says what it needs; keep protocol behavior in `jobs/`, which stays the source of truth. A demo imports its job's code from `jobs/` rather than copying it: `muse-privy-x402` imports `entry.ts`, `authorization.ts`, and `chain.ts` from `x402-pay-non-atum-merchants`, and its `bundle.mjs` places them flat in the Muse skill. Those job files may import each other only for types: Node strips type imports, so the skill never loads them, and the bundle does not follow them. After changing them, run the demo's tests on Node 24.3+, which root CI does not run.
 
 - Each app has its own `README.md` — read it before changing that app.
 - Cross-cutting settlement/reliability guide: [`docs/settlement-proof.md`](./docs/settlement-proof.md).
 
 ## Setup, run, test
 
-- Node.js 20+. Each app runs standalone (`cd x402-accept-payments`); the repo root has orchestration scripts to run every app together. On Node 20, MPP installs print `EBADENGINE` for transitive deps that declare `>=22` — install and stub runs still succeed; Node 22+ silences it. The x402 apps are unaffected.
+- Node.js 20+. Each app runs standalone (`cd jobs/x402-accept-payments`); the repo root has orchestration scripts to run every app together. On Node 20, MPP installs print `EBADENGINE` for transitive deps that declare `>=22` — install and stub runs still succeed; Node 22+ silences it. The x402 apps are unaffected.
 - Run: merchants use `npm run dev`; payers use `npm run pay`. **Stub mode is the default** — x402/MPP run the full `402 → pay → 200` flow locally, and PGC runs prepare → sign → submit → collect against an in-process stub. No hosted gateway, facilitator, funds, or keys: the payer signs offline, so with `PRIVATE_KEY` unset it generates a throwaway key per run and logs the address. The x402 and MPP payers check the escrow and roles a merchant names against an Atum gateway they trust before signing, so their stub runs set `GATEWAY_URL` to the stub merchant (`http://localhost:4020` for x402, `http://localhost:4030` for MPP): it answers `/v1/defaults` for its own placeholder corridor. `PRIVATE_KEY` is still required when `RPC_URL` is set (or, for PGC, `USE_STUB_GATEWAY=false`), which is what marks a run as real settlement.
-- Verify from the repo root: `npm run typecheck` and `npm test` (smoke, no funds) run all five apps; `npm run test:e2e` runs the funded settlement for x402 and MPP — **both directions of the shipped corridor by default** (the hardened Base ↔ Tempo), needing `PRIVATE_KEY` + `DEST_ADDRESS` exported. The reverse leg spends pathUSD on Tempo (also covers gas — Tempo has no native gas token; fund via `cast rpc tempo_fundAddress <addr> --rpc-url https://rpc.moderato.tempo.xyz`); its source RPC defaults to the public Moderato endpoint (override `REVERSE_RPC_URL`). Set `SKIP_REVERSE=1` to limit a run to the forward leg. All five apps have their own `npm test`; the funded x402/MPP e2e lives in the `accept` apps and spawns the real `make` client, so it covers both sides. Tests are Node's built-in runner via `tsx`.
+- Verify from the repo root: `npm run typecheck` and `npm test` (smoke, no funds) run all six apps; `npm run test:e2e` runs the funded settlement for x402 and MPP — **both directions of the shipped corridor by default** (the hardened Base ↔ Tempo), needing `PRIVATE_KEY` + `DEST_ADDRESS` exported. The reverse leg spends pathUSD on Tempo (also covers gas — Tempo has no native gas token; fund via `cast rpc tempo_fundAddress <addr> --rpc-url https://rpc.moderato.tempo.xyz`); its source RPC defaults to the public Moderato endpoint (override `REVERSE_RPC_URL`). Set `SKIP_REVERSE=1` to limit a run to the forward leg. All six apps have their own `npm test`; the funded x402/MPP e2e lives in the `accept` apps and spawns the real `make` client, so it covers both sides. Tests are Node's built-in runner via `tsx`.
 - `.env` is gitignored; copy from each app's `.env.example`. Never commit secrets.
 
 ## Domain gotchas (agents get these wrong)

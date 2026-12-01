@@ -7,7 +7,7 @@
 # (changelog / "deprecated" prose) are allowed. Only the did:web: token is
 # stripped, not the whole line — a retired URL next to an issuer DID still
 # fails. After the protocol client that exports `hosts` is published, widen
-# this to require SSOT URLs only (CORE-3184).
+# this to require SSOT URLs only.
 set -euo pipefail
 
 TARGETS=("$@")

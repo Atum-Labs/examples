@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * The five display.ts copies are identical by design (standalone packages).
+ * The six display.ts copies are identical by design (standalone packages).
  * A drift in one recording would make the others look like a different product.
  */
 
@@ -12,14 +12,15 @@ import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const COPIES = [
-  "mpp-make-payments/src/display.ts",
-  "mpp-accept-payments/src/display.ts",
-  "x402-make-payments/src/display.ts",
-  "x402-accept-payments/src/display.ts",
-  "pgc-make-payments/src/display.ts",
+  "jobs/mpp-make-payments/src/display.ts",
+  "jobs/mpp-accept-payments/src/display.ts",
+  "jobs/x402-make-payments/src/display.ts",
+  "jobs/x402-accept-payments/src/display.ts",
+  "jobs/pgc-make-payments/src/display.ts",
+  "jobs/x402-pay-non-atum-merchants/src/display.ts",
 ];
 
-test("the five display.ts copies are identical", () => {
+test("the six display.ts copies are identical", () => {
   const bodies = COPIES.map((rel) => readFileSync(join(root, rel), "utf8"));
   for (let i = 1; i < bodies.length; i++) {
     assert.equal(bodies[i], bodies[0], `${COPIES[i]} drifted from ${COPIES[0]}`);

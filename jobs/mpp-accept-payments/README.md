@@ -4,7 +4,7 @@ An example merchant server that accepts payments over the [Machine Payments Prot
 
 The merchant gates a route (`GET /paid/<purchase id>`) behind payment. Unlike x402, MPP has **no separate facilitator**: the server verifies the payment credential in-process with the `mppx` SDK, then submits it to Atum for settlement through a `PaymentSubmitter`.
 
-> Licensed under MIT — see the [root LICENSE](../LICENSE). The packages, gateway, chains, assets, and corridors shown here are the hosted testnet defaults. Atum makes no promise of support, maintenance, compatibility, or production availability.
+> Licensed under MIT — see the [root LICENSE](../../LICENSE). The packages, gateway, chains, assets, and corridors shown here are the hosted testnet defaults. Atum makes no promise of support, maintenance, compatibility, or production availability.
 
 ## How it works
 
@@ -78,7 +78,7 @@ This boots the merchant (in stub mode) and drives real payments against it using
 > RUN_REAL_E2E=1 PRIVATE_KEY=0x... DEST_ADDRESS=0x... npm test
 > ```
 >
-> It asserts a real on-chain Base → Tempo settlement (a hex payment id plus source-deposit and destination-payout tx links) and fails if it detects the stub, so it can never give a false pass. A fresh `MPP_SECRET_KEY` is generated per run; optional overrides: `GATEWAY_URL`, `FULFILLMENT_DEADLINE_SECONDS`, and each leg's source-chain RPC (`RPC_URL`, defaults to Base Sepolia; `REVERSE_RPC_URL`, defaults to Tempo Moderato). When settlement outruns the gateway's synchronous window the merchant answers "still settling" and the payer re-attempts the same purchase, so a slow corridor still resolves to a confirmed result. For the full walkthrough and independent on-chain verification, see [Settlement proof](../docs/settlement-proof.md).
+> It asserts a real on-chain Base → Tempo settlement (a hex payment id plus source-deposit and destination-payout tx links) and fails if it detects the stub, so it can never give a false pass. A fresh `MPP_SECRET_KEY` is generated per run; optional overrides: `GATEWAY_URL`, `FULFILLMENT_DEADLINE_SECONDS`, and each leg's source-chain RPC (`RPC_URL`, defaults to Base Sepolia; `REVERSE_RPC_URL`, defaults to Tempo Moderato). When settlement outruns the gateway's synchronous window the merchant answers "still settling" and the payer re-attempts the same purchase, so a slow corridor still resolves to a confirmed result. For the full walkthrough and independent on-chain verification, see [Settlement proof](../../docs/settlement-proof.md).
 >
 > **To settle a different corridor,** set `SOURCE_NETWORK` / `SOURCE_ASSET` / `DEST_NETWORK` / `DEST_ASSET` and the RPCs above in your **shell**, not in `.env`. `.env` configures the merchant you start by hand with `npm run dev` (see [Going to testnet / mainnet](#going-to-testnet--mainnet)); this test suite does not read it, so a leftover `.env` cannot change what it settles. Each leg prints its corridor before funds move.
 
