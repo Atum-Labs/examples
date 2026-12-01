@@ -1,4 +1,4 @@
-// Tests for the entry points as the agent and the operator run them: as their own process.
+// Tests for the entry points as the agent and the wallet admin run them: as their own process.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, symlinkSync, existsSync } from 'node:fs';

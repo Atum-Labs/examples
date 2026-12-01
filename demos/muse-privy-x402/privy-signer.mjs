@@ -67,8 +67,8 @@ function checkDeposit({ domain, types, primaryType, message }, { network, token,
     throw new Error(`refusing to sign: the typed data is for ${domain.verifyingContract}, not Permit2`);
   }
   const pins = DEPOSIT_PINS[network];
-  if (!pins) throw new Error(`refusing to sign: no escrow is pinned for ${network}`);
-  if (!sameAddress(message?.spender, pins.escrow)) throw new Error(`refusing to sign: the deposit pays ${message?.spender}, not the escrow ${pins.escrow}`);
+  if (!pins) throw new Error(`refusing to sign: no settlement vault is pinned for ${network}`);
+  if (!sameAddress(message?.spender, pins.escrow)) throw new Error(`refusing to sign: the deposit pays ${message?.spender}, not the settlement vault ${pins.escrow}`);
   if (!sameAddress(message.witness?.reserver, pins.reserver)) {
     throw new Error(`refusing to sign: the deposit's reserver is ${message.witness?.reserver}, not ${pins.reserver}`);
   }
@@ -123,7 +123,7 @@ function privyError(status, body) {
   if (/invalid wallet id/i.test(text)) return setupError(`Privy does not know the wallet: check PRIVY_WALLET_ID (${said}); ${NOTHING_OUT}`);
   // The demo wallet's policy (privy-policy.mjs) denies what it doesn't allow; Privy's answer for that
   // is undocumented, so any 4xx naming a policy is read as one rather than as a bad credential.
-  if (status < 500 && /polic/i.test(`${text} ${body.code ?? ''}`)) return setupError(`Privy's policy refused the deposit (${said}): the operator checks the wallet's Privy policy; ${NOTHING_OUT}`);
+  if (status < 500 && /polic/i.test(`${text} ${body.code ?? ''}`)) return setupError(`Privy's policy refused the deposit (${said}): the wallet admin checks the wallet's Privy policy; ${NOTHING_OUT}`);
   if (status >= 500) return new Error(`Privy is failing (${said}): re-run; ${NOTHING_OUT}`);
   if (status === 401 || status === 403) {
     return setupError(`Privy refused the credential (${said}): fetch a fresh surrogate for the Privy credential into PRIVY_AUTHORIZATION; ${NOTHING_OUT}`);

@@ -519,7 +519,7 @@ async function runMain(argv, env) {
   }
 }
 
-// The operator's lookup of a payment made in the agent needs only the gateway: no Privy setting on the
+// The wallet admin's lookup of a payment made in the agent needs only the gateway: no Privy setting on the
 // laptop must not stop it from saving the refund.
 test('status --payment saves a waiting refund even when the Privy settings are missing', async () => {
   const waiting = { status: 'refund_available', refund_signature: { signature: '0x5151' } };

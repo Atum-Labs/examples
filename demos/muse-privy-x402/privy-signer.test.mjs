@@ -134,11 +134,11 @@ test('sign refuses typed data for another contract than Permit2, before calling 
 
 // The SDK takes the spender from the gateway's /v1/defaults, so a wrong or intercepted gateway
 // would otherwise get a Permit2 transfer to its own address signed.
-test('sign refuses a deposit to another spender than the pinned escrow, before calling Privy', async () => {
+test('sign refuses a deposit to another spender than the pinned settlement vault, before calling Privy', async () => {
   const { fetch, calls } = viemPrivy();
   const prepared = await preparedFor('you', { resolvedDefaults: { source: { ...ARBITRUM_DEFAULTS, escrowContract: '0x000000000000000000000000000000000000dEaD' }, destination: { fulfillmentProxy: FULFILLMENT_PROXY_0X1FAF } } });
 
-  await assert.rejects(privySigner(opts(fetch)).sign(prepared.sender_auth.signed_messages[0]), /refusing to sign: the deposit pays 0x000000000000000000000000000000000000dEaD, not the escrow 0x815d450F443466d52D3c1fB7a57D74D463D1E6F0/);
+  await assert.rejects(privySigner(opts(fetch)).sign(prepared.sender_auth.signed_messages[0]), /refusing to sign: the deposit pays 0x000000000000000000000000000000000000dEaD, not the settlement vault 0x815d450F443466d52D3c1fB7a57D74D463D1E6F0/);
   assert.equal(calls.length, 0);
 });
 
@@ -166,7 +166,7 @@ test('sign refuses a deposit on a chain with no pinned parties, before calling P
   const { fetch, calls } = viemPrivy();
   const sm = await withPrehash((p) => (p.domain.chainId = '0x1'));
 
-  await assert.rejects(privySigner(opts(fetch, { network: 'eip155:1' })).sign(sm), /refusing to sign: no escrow is pinned for eip155:1/);
+  await assert.rejects(privySigner(opts(fetch, { network: 'eip155:1' })).sign(sm), /refusing to sign: no settlement vault is pinned for eip155:1/);
   assert.equal(calls.length, 0);
 });
 
@@ -378,7 +378,7 @@ test('a Privy answer naming a policy says the demo policy refused it, not the cr
 
   const err = await privySigner(opts(fetch)).sign(await signedMessage()).catch((e) => e);
 
-  assert.match(err.message, /^Privy's policy refused the deposit \(403 policy_violation: Request denied by policy\): the operator checks the wallet's Privy policy; nothing was signed or submitted$/);
+  assert.match(err.message, /^Privy's policy refused the deposit \(403 policy_violation: Request denied by policy\): the wallet admin checks the wallet's Privy policy; nothing was signed or submitted$/);
 });
 
 test('an invalid wallet id names PRIVY_WALLET_ID', async () => {

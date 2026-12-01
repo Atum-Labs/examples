@@ -46,13 +46,13 @@ const AUTHORIZATION_WAIT_MS = 15 * 60_000;
 /**
  * A refusal to start or go on, as opposed to a failure. `reason` says whose problem it is: 'setup'
  * (config, credential, wallet), 'merchant' (the URL can't be paid as asked), 'busy' (another claim
- * holds the lock) or 'operator' (a run record a person has to look at); none for anything else.
+ * holds the lock) or 'wallet-admin' (a run record a person has to look at); none for anything else.
  */
 class UsageError extends Error {
   constructor(message, reason, runDir) {
     super(message);
     this.reason = reason;
-    // The run an 'operator' refusal is about, for the person who looks at it.
+    // The run a 'wallet-admin' refusal is about, for the person who looks at it.
     this.runDir = runDir;
   }
 }
@@ -194,7 +194,7 @@ export function readRunEvents(dir) {
   try {
     return readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
   } catch (err) {
-    throw new UsageError(`the run record in ${dir} can't be read (${err.message}); nothing more was done`, 'operator', dir);
+    throw new UsageError(`the run record in ${dir} can't be read (${err.message}); nothing more was done`, 'wallet-admin', dir);
   }
 }
 
@@ -255,7 +255,7 @@ function startHeartbeat(run, intervalMs) {
   };
 }
 
-/** Every run in `runsDir`: its dir, URL and events. A record that can't be read refuses ('operator'). */
+/** Every run in `runsDir`: its dir, URL and events. A record that can't be read refuses ('wallet-admin'). */
 export function readRuns(runsDir) {
   if (!existsSync(runsDir)) return [];
   return readdirSync(runsDir).flatMap((name) => {
@@ -265,7 +265,7 @@ export function readRuns(runsDir) {
     try {
       url = run.read('merchant.json').url;
     } catch (err) {
-      throw new UsageError(`the run record in ${run.dir} can't be read (${err.message}); nothing more was done`, 'operator', run.dir);
+      throw new UsageError(`the run record in ${run.dir} can't be read (${err.message}); nothing more was done`, 'wallet-admin', run.dir);
     }
     return [{ dir: run.dir, url, events: run.events() }];
   });

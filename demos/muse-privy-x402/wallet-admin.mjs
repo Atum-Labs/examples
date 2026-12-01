@@ -345,7 +345,7 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
     throw new Error('usage: wallet-admin balance | status [--payment <id>...] | policy | approve --amount <units> [--force]');
   }
 
-  // status checks the refunds first: the operator's lookup of a payment made in the agent needs only
+  // status checks the refunds first: the wallet admin's lookup of a payment made in the agent needs only
   // the gateway, so a failing wallet read below must not stop it.
   if (command === 'status') {
     const client = cfg.gateway && new PaymentGatewayClient({ BASE: cfg.gateway });

@@ -13,7 +13,7 @@ Pays an x402 merchant through Atum. The user's wallet deposits USDC on Arbitrum 
 settlement vault, a settlement operator pays the merchant in USDC on Base, and the merchant answers
 the request. Small amounts only: larger prices are refused.
 
-"The operator" below is the person who set up this wallet, not Atum.
+"The wallet admin" below is the person who set up this wallet, not Atum.
 
 Run every command from this skill's folder. Show the user the output as printed.
 
@@ -77,8 +77,8 @@ If the merchant never used the payment the settlement operator signed for it (th
 refused it), the payment expires and the deposit comes back to the wallet. Until the payment
 expires, status says to resume it (`next: resume`), since the merchant may still be paid; after that
 it says the deposit is being refunded (`next: wait`). Sometimes the deposit waits in the settlement
-vault until the operator submits its refund: status then ends with `next: tell-operator <payment-id>`,
-and the user gives that id to the operator. Either way, nothing more leaves the wallet for that purchase.
+vault until the wallet admin submits its refund: status then ends with `next: tell-wallet-admin <payment-id>`,
+and the user gives that id to the wallet admin. Either way, nothing more leaves the wallet for that purchase.
 
 ## What `next:` means
 
@@ -124,10 +124,10 @@ The setup needs fixing: tell the user what the output says. A refused Privy cred
 the surrogate is stale: fetch a fresh one and run the same command. Never edit config.json or set
 other environment variables to work around it.
 
-### `next: tell-operator <payment-id or run-dir>`
+### `next: tell-wallet-admin <payment-id or run-dir>`
 
-The operator has to look at this payment, for example to return a deposit that waits in the
-settlement vault, or at a run record that can't be read. Tell the user what follows `tell-operator`: the payment id,
+The wallet admin has to look at this payment, for example to return a deposit that waits in the
+settlement vault, or at a run record that can't be read. Tell the user what follows `tell-wallet-admin`: the payment id,
 or the run dir when there is no payment id. Never buy again for this purchase.
 
 ## Never

@@ -53,7 +53,7 @@ test('refunds say when a deposit comes back and what the user sees', () => {
   const refunds = section('Refunds');
   assert.match(refunds, /never used/);
   assert.match(refunds, /comes back/);
-  assert.match(refunds, /tell-operator/);
+  assert.match(refunds, /tell-wallet-admin/);
 });
 
 // A call Muse cuts off prints no `next:` line; the one rule must still say what to do, and it is
@@ -68,10 +68,10 @@ test('the one rule says what to do when a command ends without a next: line', ()
   assert.match(rule, /preview that was cut off.*\n?.*run the preview again/);
 });
 
-test('tell-operator says it names a payment id or, without one, the run dir', () => {
-  const operator = skill.split(/^### /m).find((s) => s.startsWith('`next: tell-operator')) ?? '';
-  assert.match(operator, /payment id/);
-  assert.match(operator, /run dir/);
+test('tell-wallet-admin says it names a payment id or, without one, the run dir', () => {
+  const walletAdmin = skill.split(/^### /m).find((s) => s.startsWith('`next: tell-wallet-admin')) ?? '';
+  assert.match(walletAdmin, /payment id/);
+  assert.match(walletAdmin, /run dir/);
 });
 
 // buy pays the merchant's price at buy time, bounded only by the small-amount limit.

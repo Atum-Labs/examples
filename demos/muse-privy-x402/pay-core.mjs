@@ -308,7 +308,7 @@ export function statusOutcome(status, { runDir, resumeCommand = RESUME_COMMAND }
   switch (status?.status) {
     case 'refund_available':
       return { kind: 'refund-available', lines: [
-        'the settler signed a refund: the deposit stays in escrow until the refund signature is submitted to the source escrow',
+        'the settlement operator signed a refund: the deposit stays in the settlement vault until the refund signature is submitted to it',
         `don't pay again; the refund signature is in ${runDir}/status-at-authorization.json`,
       ] };
     case 'refunded':
@@ -350,7 +350,7 @@ export function nextStep(events) {
   const last = after.findLast((e) => e.event === 'outcome');
   const outcome = last?.kind;
   if (outcome === 'not-submitted' && last.reason === 'setup') return 'fix-setup';
-  if (outcome === 'refund-available' || outcome === 'failed') return 'tell-operator';
+  if (outcome === 'refund-available' || outcome === 'failed') return 'tell-wallet-admin';
   if ((outcome === 'refused' && lastSubmit === -1) || (outcome === 'not-submitted' && last.reason === 'merchant')) return 'cannot-pay';
   if (!events.find((e) => e.event === 'start')?.paying) return last?.error ? 'retry-in-a-minute' : 'ask-then-buy';
   if (NOTHING_DEPOSITED.has(outcome)) return 'buy-again-ok';
@@ -374,18 +374,18 @@ export function statusStep(status) {
     case 'refunding':
       return { step: 'wait', lines: ['no authorization was used; the deposit is being refunded'] };
     case 'refund_available':
-      return { step: 'tell-operator', lines: ['the deposit waits in escrow for its refund to be submitted, which the operator does'] };
+      return { step: 'tell-wallet-admin', lines: ['the deposit waits in the settlement vault for its refund to be submitted, which the wallet admin does'] };
     case 'refunded':
       return { step: 'buy-again-ok', lines: ['the deposit was refunded'] };
     case 'failed':
       if (BEFORE_DEPOSIT.has(status.error?.retry_classification)) {
         // An authorization the merchant may still use is never "nothing was taken".
         if (status.fulfillment_authorization) {
-          return { step: 'tell-operator', lines: [`the payment failed${code}, but an authorization was issued that the merchant may still use; the operator checks it`] };
+          return { step: 'tell-wallet-admin', lines: [`the payment failed${code}, but an authorization was issued that the merchant may still use; the wallet admin checks it`] };
         }
         return { step: 'buy-again-ok', lines: [`the payment failed before any deposit${code}; nothing was taken`] };
       }
-      return { step: 'tell-operator', lines: [`the payment failed${code} after its deposit; the operator checks where the deposit went`] };
+      return { step: 'tell-wallet-admin', lines: [`the payment failed${code} after its deposit; the wallet admin checks where the deposit went`] };
     default:
       return { step: 'resume', lines: [`the payment is still ${status.status ?? 'unknown'}; it isn't finished`] };
   }

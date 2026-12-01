@@ -117,17 +117,17 @@ const RESUME = 'node atum-pay.mjs resume';
  * out, so an unknown error only says to try again.
  */
 function stepForThrow(err, command) {
-  const known = { setup: 'fix-setup', merchant: 'cannot-pay', busy: 'retry-in-a-minute', operator: 'tell-operator' }[err.reason];
+  const known = { setup: 'fix-setup', merchant: 'cannot-pay', busy: 'retry-in-a-minute', 'wallet-admin': 'tell-wallet-admin' }[err.reason];
   return known ?? (command === 'buy' || command === 'preview' ? 'buy-again-ok' : 'retry-in-a-minute');
 }
 
 // Every step a `next:` line can name; SKILL.md says what the agent does for each.
-export const STEPS = ['done', 'ask-then-buy', 'buy-again-ok', 'resume', 'wait', 'status', 'retry-in-a-minute', 'cannot-pay', 'fix-setup', 'tell-operator'];
+export const STEPS = ['done', 'ask-then-buy', 'buy-again-ok', 'resume', 'wait', 'status', 'retry-in-a-minute', 'cannot-pay', 'fix-setup', 'tell-wallet-admin'];
 export const COMMANDS = ['balance', 'preview', 'buy', 'resume', 'status'];
 
 /**
  * The `next:` line for a step, the only place one is written: the step, and what it needs (resume,
- * wait and status take the run dir; tell-operator the payment id, or the run dir without one).
+ * wait and status take the run dir; tell-wallet-admin the payment id, or the run dir without one).
  */
 export function stepLine(step, { runDir, paymentId } = {}) {
   if (!STEPS.includes(step)) throw new Error(`no guidance for step ${step}`);
@@ -135,9 +135,9 @@ export function stepLine(step, { runDir, paymentId } = {}) {
     if (!runDir) throw new Error(`next: ${step} needs a run dir`);
     return `next: ${step} ${runDir}`;
   }
-  if (step === 'tell-operator') {
-    if (!paymentId && !runDir) throw new Error('next: tell-operator needs a payment id or a run dir');
-    return `next: tell-operator ${paymentId ?? runDir}`;
+  if (step === 'tell-wallet-admin') {
+    if (!paymentId && !runDir) throw new Error('next: tell-wallet-admin needs a payment id or a run dir');
+    return `next: tell-wallet-admin ${paymentId ?? runDir}`;
   }
   return `next: ${step}`;
 }
@@ -158,14 +158,14 @@ function unfinishedPayments(runsDir) {
   return readRuns(runsDir)
     .filter(({ events }) => events.some((e) => e.event === 'submit'))
     .map((run) => ({ ...run, step: nextStep(run.events), checked: run.events.some((e) => e.event === 'status') }))
-    .filter(({ step }) => ['resume', 'wait', 'tell-operator'].includes(step))
+    .filter(({ step }) => ['resume', 'wait', 'tell-wallet-admin'].includes(step))
     .sort((a, b) => Date.parse(a.events[0].t) - Date.parse(b.events[0].t));
 }
 
 /**
  * balance: the wallet's funds and allowance, every purchase left unfinished, and the one thing to do
- * first: a run that may still move money, then an operator case nobody has read yet, then the
- * wallet's own problems, then an operator case already reported (read again, to see it settled).
+ * first: a run that may still move money, then a wallet-admin case nobody has read yet, then the
+ * wallet's own problems, then a wallet-admin case already reported (read again, to see it settled).
  */
 async function balance(settings, out) {
   const rpcUrl = settings.ARBITRUM_RPC_URL ?? 'https://arb1.arbitrum.io/rpc';
@@ -177,18 +177,18 @@ async function balance(settings, out) {
   for (const { dir } of unfinished) out(`unfinished: ${dir}`);
   const newest = (match) => unfinished.filter(match).at(-1);
   const moving = newest(({ step }) => step === 'resume' || step === 'wait');
-  const unread = newest(({ step, checked }) => step === 'tell-operator' && !checked);
-  const reported = newest(({ step, checked }) => step === 'tell-operator' && checked);
+  const unread = newest(({ step, checked }) => step === 'tell-wallet-admin' && !checked);
+  const reported = newest(({ step, checked }) => step === 'tell-wallet-admin' && checked);
   if (moving ?? unread) out(stepLine('status', { runDir: (moving ?? unread).dir }));
   else if (report.problems.length) out(stepLine('fix-setup'));
-  // Read again: once the operator settles it, status records that and it drops off this list.
+  // Read again: once the wallet admin settles it, status records that and it drops off this list.
   else if (reported) out(stepLine('status', { runDir: reported.dir }));
   else out(stepLine('done'));
   return report.problems.length ? 1 : 0;
 }
 
 // The steps a gateway status gives once nothing more will happen without a person or a new purchase.
-const FINAL_STATUS_STEPS = ['done', 'buy-again-ok', 'tell-operator'];
+const FINAL_STATUS_STEPS = ['done', 'buy-again-ok', 'tell-wallet-admin'];
 
 /** status <run-dir>: the gateway's word on the run's payment, or the run's own record without one. */
 async function status(runDir, cfg, out) {

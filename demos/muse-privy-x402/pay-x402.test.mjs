@@ -453,7 +453,7 @@ test('a run record that cannot be read refuses the claim, naming its dir', async
   const broken = await claimRun(cfg, URL_A, { paying: true });
   writeFileSync(path.join(broken.dir, 'events.jsonl'), '{"event":"start","paying":true}\n{"event":"sub');
   await assert.rejects(claimRun(cfg, URL_B, { paying: true, anyUrl: true }), (err) => {
-    assert.equal(err.reason, 'operator');
+    assert.equal(err.reason, 'wallet-admin');
     assert.ok(err.message.includes(broken.dir), err.message);
     return true;
   });

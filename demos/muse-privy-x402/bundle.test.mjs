@@ -250,7 +250,7 @@ test('the shipped package files are the tested lockfile cut to its production pa
   assert.ok(!Object.values(prodLock.packages).some((entry) => entry.dev), 'no dev-only package');
 });
 
-// The single message the operator sends with the archive attached: the install, then the finish steps.
+// The single message the wallet admin sends with the archive attached: the install, then the finish steps.
 test('the upload message installs the attached archive, then checks it and runs npm and balance', () => {
   const root = mkdtempSync(path.join(tmpdir(), 'bundle-'));
   const uploads = path.join(root, 'uploads');

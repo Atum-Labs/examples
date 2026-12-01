@@ -104,7 +104,7 @@ export const ARBITRUM_ESCROW = DEPOSIT_PINS['eip155:42161'].escrow;
 /** Two hex strings (addresses, ids) equal ignoring case; a gateway value that is not a string never is. */
 const sameHex = (a, b) => typeof a === 'string' && a.toLowerCase() === b.toLowerCase();
 
-/** What in a parsed refund disagrees with the payment the operator named and the demo wallet. Empty when nothing. */
+/** What in a parsed refund disagrees with the payment the wallet admin named and the demo wallet. Empty when nothing. */
 export function witnessProblems({ domain, witness }, { paymentId, payer }) {
   const problems = [];
   if (domain.chainId !== ARBITRUM_CHAIN_ID) {
@@ -152,7 +152,7 @@ export function signatureProblem(digest, signature, releaser) {
 
 const USAGE = 'usage: node refund-admin.mjs --payment <0x+64 hex payment id> [--send]';
 
-/** A setting or an argument the operator has to fix: exit 2. */
+/** A setting or an argument the wallet admin has to fix: exit 2. */
 class SetupError extends Error {}
 
 /**
@@ -437,7 +437,7 @@ const RECEIPT_POLLS = 60;
 
 /**
  * Signs the simulated refund locally, prints its link, broadcasts it, and waits for the receipt. The link comes
- * before the broadcast, so whatever happens next the operator knows which transaction to look for.
+ * before the broadcast, so whatever happens next the wallet admin knows which transaction to look for.
  */
 async function submit({ cfg, rpc, print, submitter, call, pollMs }) {
   const gasLimit = (BigInt(await rpc('eth_estimateGas', [call])) * 13n) / 10n;

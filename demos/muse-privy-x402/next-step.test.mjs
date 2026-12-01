@@ -25,8 +25,8 @@ test('a not-submitted outcome that a later submit overtook says nothing', () => 
   assert.equal(nextStep(run(START, { event: 'outcome', kind: 'not-submitted' }, 'submit')), 'resume');
 });
 
-test('a run whose deposit waits for its refund to be submitted goes to the operator', () => {
-  assert.equal(nextStep(run(START, 'submit', { event: 'payment', paymentId: '0xp' }, { event: 'outcome', kind: 'refund-available' })), 'tell-operator');
+test('a run whose deposit waits for its refund to be submitted goes to the wallet admin', () => {
+  assert.equal(nextStep(run(START, 'submit', { event: 'payment', paymentId: '0xp' }, { event: 'outcome', kind: 'refund-available' })), 'tell-wallet-admin');
 });
 
 test('a run whose deposit was refunded can be bought again', () => {
@@ -51,8 +51,8 @@ test('a run whose deposit is being refunded waits', () => {
 });
 
 // failed is final at the gateway: waiting would loop, so a human checks where the deposit went.
-test('a payment that failed after its deposit goes to the operator', () => {
-  assert.equal(nextStep(run(START, 'submit', { event: 'payment', paymentId: '0xp' }, { event: 'outcome', kind: 'failed' })), 'tell-operator');
+test('a payment that failed after its deposit goes to the wallet admin', () => {
+  assert.equal(nextStep(run(START, 'submit', { event: 'payment', paymentId: '0xp' }, { event: 'outcome', kind: 'failed' })), 'tell-wallet-admin');
 });
 
 test('an authorization held and never sent leaves a deposit that comes back after the deadline: wait', () => {
@@ -89,15 +89,15 @@ test('a final status read later settles the step, whatever the run ended on', ()
 });
 
 // An authorization the merchant may still use is never "nothing was taken".
-test('a failure the gateway calls before any deposit, but carrying an authorization, goes to the operator', () => {
+test('a failure the gateway calls before any deposit, but carrying an authorization, goes to the wallet admin', () => {
   const failed = { status: 'failed', error: { retry_classification: 'RETRY_WITH_NEW_IDENTIFIER' } };
   assert.equal(statusStep(failed).step, 'buy-again-ok');
-  assert.equal(statusStep({ ...failed, fulfillment_authorization: { evidence: {} } }).step, 'tell-operator');
+  assert.equal(statusStep({ ...failed, fulfillment_authorization: { evidence: {} } }).step, 'tell-wallet-admin');
 });
 
 // A resume after a status read can still pay (the authorization was out): its result is the later word.
 test('a result or outcome recorded after a status read outranks it', () => {
-  const read = [START, 'submit', { event: 'payment', paymentId: '0xp' }, { event: 'status', status: 'failed', step: 'tell-operator' }];
+  const read = [START, 'submit', { event: 'payment', paymentId: '0xp' }, { event: 'status', status: 'failed', step: 'tell-wallet-admin' }];
   assert.equal(nextStep(run(...read, { event: 'result', kind: 'held', authorizationUsed: true })), 'done');
   assert.equal(nextStep(run(...read, { event: 'outcome', kind: 'refunded' })), 'buy-again-ok');
 });
@@ -131,9 +131,9 @@ test('statusStep maps each payment status to one step, with lines that never nam
     [{ status: 'finalizing', fulfillment_authorization: fa }, 'done'],
     [{ status: 'completed', fulfillment_authorization: fa }, 'done'],
     [{ status: 'failed', error: { code: 'X', retry_classification: 'RETRY_WITH_NEW_IDENTIFIER' } }, 'buy-again-ok'],
-    [{ status: 'failed', error: { code: 'X', retry_classification: 'RECONCILE_THEN_DECIDE' } }, 'tell-operator'],
+    [{ status: 'failed', error: { code: 'X', retry_classification: 'RECONCILE_THEN_DECIDE' } }, 'tell-wallet-admin'],
     [{ status: 'refunding' }, 'wait'],
-    [{ status: 'refund_available', fulfillment_authorization: fa }, 'tell-operator'],
+    [{ status: 'refund_available', fulfillment_authorization: fa }, 'tell-wallet-admin'],
     [{ status: 'refunded', fulfillment_authorization: fa }, 'buy-again-ok'],
   ];
   for (const [status, step] of cases) {

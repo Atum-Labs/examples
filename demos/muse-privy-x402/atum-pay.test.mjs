@@ -264,7 +264,7 @@ test('status of a run asks the configured gateway and ends with the step its sta
     assert.match(a.lines.join('\n'), /the merchant was paid/);
     assert.equal(a.last, 'next: done');
     const b = await run(['status', stuck.dir], { env: {}, configPath });
-    assert.equal(b.last, 'next: tell-operator 0xstuck');
+    assert.equal(b.last, 'next: tell-wallet-admin 0xstuck');
   } finally {
     world.close();
   }
@@ -402,7 +402,7 @@ test('balance with a wallet problem says fix the setup, unless a purchase is unf
 });
 
 // A record cut off mid-line can hide a live purchase: never "retry" forever, never "buy again".
-test('a run record that cannot be read sends every command to the operator, naming the run', async (t) => {
+test('a run record that cannot be read sends every command to the wallet admin, naming the run', async (t) => {
   const world = await stubWorld();
   t.after(() => world.close());
   const { configPath, settings } = writeConfig({ GATEWAY_URL: world.url, BASE_RPC_URLS: world.rpcUrl, ARBITRUM_RPC_URL: world.rpcUrl, PRIVY_API_URL: `${world.url}/privy` });
@@ -410,15 +410,15 @@ test('a run record that cannot be read sends every command to the operator, nami
   writeFileSync(path.join(broken.dir, 'events.jsonl'), '{"event":"start","paying":true}\n{"event":"sub');
   for (const argv of [['balance'], ['status', broken.dir], ['resume', broken.dir], ['buy', world.merchantUrl]]) {
     const { last, lines } = await run(argv, { env: { PRIVY_AUTHORIZATION: 'hsurr:test-surrogate' }, configPath });
-    assert.equal(last, `next: tell-operator ${broken.dir}`, `${argv[0]}: ${lines.join(' | ')}`);
+    assert.equal(last, `next: tell-wallet-admin ${broken.dir}`, `${argv[0]}: ${lines.join(' | ')}`);
   }
 });
 
-// SKILL.md tells the agent to hand the operator what follows tell-operator; an empty one hands nothing.
+// SKILL.md tells the agent to hand the wallet admin what follows tell-wallet-admin; an empty one hands nothing.
 test('a next: line names what its step needs, and refuses to go out without it', () => {
-  assert.equal(stepLine('tell-operator', { runDir: '/runs/a', paymentId: '0xp' }), 'next: tell-operator 0xp');
-  assert.equal(stepLine('tell-operator', { runDir: '/runs/a' }), 'next: tell-operator /runs/a');
-  assert.throws(() => stepLine('tell-operator', {}), /needs a payment id or a run dir/);
+  assert.equal(stepLine('tell-wallet-admin', { runDir: '/runs/a', paymentId: '0xp' }), 'next: tell-wallet-admin 0xp');
+  assert.equal(stepLine('tell-wallet-admin', { runDir: '/runs/a' }), 'next: tell-wallet-admin /runs/a');
+  assert.throws(() => stepLine('tell-wallet-admin', {}), /needs a payment id or a run dir/);
   for (const step of ['resume', 'wait', 'status']) assert.throws(() => stepLine(step, {}), /needs a run dir/, step);
   assert.equal(stepLine('done'), 'next: done');
 });
@@ -488,8 +488,8 @@ test('after a final status, the guard and next: agree: a finished run lets a new
   assert.equal((await buy(late.configPath)).last, `next: resume ${late.a.dir}`);
 });
 
-// A run only the operator can settle stays listed; it must not hide a run to resume or the wallet's fix.
-test('balance points at what needs doing first: a run to resume, then the wallet, then the operator', async (t) => {
+// A run only the wallet admin can settle stays listed; it must not hide a run to resume or the wallet's fix.
+test('balance points at what needs doing first: a run to resume, then the wallet, then the wallet admin', async (t) => {
   const statuses = { '0xf': { status: 'failed', error: { retry_classification: 'RECONCILE_THEN_DECIDE' } } };
   const empty = await stubWorld({ statuses, usdc: 0n });
   const funded = await stubWorld({ statuses });
@@ -502,7 +502,7 @@ test('balance points at what needs doing first: a run to resume, then the wallet
   const failed = await claimRun(made, 'https://merchant.example/b', { paying: true, newPurchase: true });
   failed.event('submit', { requestId: 'r2' });
   failed.event('payment', { paymentId: '0xf' });
-  assert.equal((await run(['status', failed.dir], { env: {}, configPath })).last, 'next: tell-operator 0xf');
+  assert.equal((await run(['status', failed.dir], { env: {}, configPath })).last, 'next: tell-wallet-admin 0xf');
 
   assert.equal((await run(['balance'], { env: {}, configPath })).last, `next: status ${older.dir}`, 'the run to resume first');
   older.event('outcome', { kind: 'not-submitted' });
@@ -512,8 +512,8 @@ test('balance points at what needs doing first: a run to resume, then the wallet
 
   writeFileSync(configPath, JSON.stringify({ ...settings, GATEWAY_URL: empty.url, ARBITRUM_RPC_URL: funded.rpcUrl }));
   const { lines, last } = await run(['balance'], { env: {}, configPath });
-  // The operator case already reported is read again: once settled, status drops it from balance.
-  assert.equal(last, `next: status ${failed.dir}`, 'then the operator case, read again');
+  // The wallet-admin case already reported is read again: once settled, status drops it from balance.
+  assert.equal(last, `next: status ${failed.dir}`, 'then the wallet-admin case, read again');
   assert.match(lines.join('\n'), new RegExp(`unfinished: ${failed.dir}`));
 });
 
