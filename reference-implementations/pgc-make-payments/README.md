@@ -4,7 +4,7 @@ An example client that programmatically prepares, signs, and submits a payment t
 
 There is no paired merchant. PGC is the direct gateway path (`prepare` → sign → submit → collect) — not an HTTP-gated `402` resource.
 
-> Licensed under MIT — see the [root LICENSE](../LICENSE). The packages, gateway, chains, assets, and corridors shown here are testnet defaults. Atum makes no promise of support, maintenance, compatibility, or production availability.
+> Licensed under MIT — see the [root LICENSE](../../LICENSE). The packages, gateway, chains, assets, and corridors shown here are testnet defaults. Atum makes no promise of support, maintenance, compatibility, or production availability.
 
 ## How it works
 
@@ -217,7 +217,7 @@ For **mainnet** (where authorized by Atum), the steps are identical with Atum-au
 
 ## Session token (optional)
 
-A session token identifies your wallet to the Payment Gateway. The gateway does not require one, so this mode is off by default. With `USE_SESSION_TOKEN=true`, every gateway call (prepare, submit and each status check) carries the session token. [Session tokens](https://docs.atum.xyz/get-started/identity/session-tokens) explains what a session changes.
+A session token identifies your wallet to the Payment Gateway. The gateway does not require one, so this mode is off by default. With `USE_SESSION_TOKEN=true`, every gateway call (prepare, submit and each status check) carries the session token. [Session tokens](https://docs.atum.xyz/get-started/identity/session-tokens) explains what a session changes, and [`identity/show-for-session`](../identity/show-for-session) shows the session on its own.
 
 The token comes from Atum's authorization service. The client signs a presentation of your Known to Atum credential that answers a single-use nonce, and exchanges it for a short-lived token. `createSessionTokenSource` from `@atumlabs/payment-gateway-client/signing` keeps the token current, and the client asks it for the session on every call:
 

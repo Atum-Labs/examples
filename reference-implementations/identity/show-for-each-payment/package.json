@@ -1,0 +1,26 @@
+{
+  "name": "show-for-each-payment",
+  "version": "0.1.0",
+  "description": "Example payer that presents its Known to Atum credential on a Payment Gateway payment, using @atumlabs/payment-gateway-client",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "pay": "tsx src/client.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test src/*.test.ts"
+  },
+  "dependencies": {
+    "@atumlabs/payment-gateway-client": "6.0.0",
+    "dotenv": "16.6.1",
+    "ethers": "6.17.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.4",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3"
+  },
+  "overrides": {
+    "undici": "6.29.0"
+  }
+}
