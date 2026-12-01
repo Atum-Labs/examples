@@ -1,0 +1,30 @@
+{
+  "name": "x402-pay-non-atum-merchants",
+  "version": "0.1.0",
+  "description": "Example x402 client that pays an x402 merchant that does not use Atum by requesting a transfer authorization",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "pay": "tsx src/client.ts",
+    "merchant": "tsx src/merchant.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test src/*.test.ts"
+  },
+  "dependencies": {
+    "@atumlabs/payment-gateway-client": "6.0.0",
+    "@x402/core": "2.17.0",
+    "@x402/evm": "2.17.0",
+    "@x402/express": "2.17.0",
+    "dotenv": "16.6.1",
+    "ethers": "6.17.0",
+    "express": "4.22.3",
+    "viem": "2.58.1"
+  },
+  "devDependencies": {
+    "@types/express": "4.17.25",
+    "@types/node": "22.20.4",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3"
+  }
+}
