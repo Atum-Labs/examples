@@ -34,8 +34,9 @@ The demo imports the payment from the job, and `bundle.mjs` ships those files in
 | --- | --- |
 | `stack.mjs` | This demo's stack: the source and destination (USDC on Arbitrum, USDC on Base mainnet), the 0.10 USDC cap, the pinned fulfillment proxy, and the wallet's limits. |
 | `atum-pay.mjs` and `SKILL.md` | The Muse skill: the one command the agent runs, and the instructions it follows. Every output ends with one `next:` line that tells the agent what to do. The command is the kit's; this file adds the settings, the Privy credential check and the wallet's balance. |
-| `pay-x402.mjs` | Pays one URL from a shell or a shell agent, with a raw key file, or the Privy wallet with `--signer privy`. |
-| `wallet-admin.mjs` | The wallet's balance, its Privy policy, and the one-time Permit2 approval. |
+| `pay-x402.mjs` | Pays one URL from a shell or a shell agent, with a raw key file, the Privy wallet with `--signer privy`, or a Coinbase server account with `--signer coinbase`. |
+| `wallet-admin.mjs` | The Privy wallet's balance, its Privy policy, and the one-time Permit2 approval. |
+| `coinbase-wallet-admin.mjs` | The same for a Coinbase server account, with its Coinbase policy. |
 | `bundle.mjs` | Builds the archive and message that install the skill in Muse. |
 | `refund-admin.mjs` | Submits the refund of a deposit whose transfer authorization was never used. |
 
@@ -151,6 +152,37 @@ The same payment without Muse or Privy, signing with a key in a file: to check a
 
 The first line of a payment is `run: <run-dir>`. If the command is cut off, run `node pay-x402.mjs resume <run-dir>`. A resume never pays twice.
 
+### Pay from a Coinbase server account instead
+
+The same payment, signed by a [Coinbase server account](https://docs.cdp.coinbase.com/server-wallets/v2/introduction/welcome) instead of a key file. Coinbase holds the key, and a Coinbase policy limits what the account can sign. This runs from a shell or a shell agent only: every Coinbase request is signed fresh with your keys, which Muse's credential store can't do.
+
+1. **In the [Coinbase Developer Platform](https://portal.cdp.coinbase.com), create an API key and a wallet secret.** Then create an EVM account (not a smart account) in a project with no project policy. A project policy is evaluated first and would override the account's.
+2. **Put the three secrets in your shell only,** under the names Coinbase's SDK uses, and fund the account on Arbitrum as in [Before you start](#before-you-start):
+
+   ```bash
+   export PAYER_ADDRESS=0xYourCoinbaseAccountAddress
+   export CDP_API_KEY_ID=your-api-key-id
+   export CDP_API_KEY_SECRET=your-api-key-secret
+   export CDP_WALLET_SECRET=your-wallet-secret
+   ```
+
+3. **Limit what the account can sign, and approve Permit2:**
+
+   ```bash
+   node coinbase-wallet-admin.mjs policy                    # Permit2 deposits to the settlement vault and the approve below, nothing else
+   node coinbase-wallet-admin.mjs approve --amount 2000000  # approve Permit2 for up to 2 USDC
+   node coinbase-wallet-admin.mjs status                    # expect "covers N payments", the demo policy, and no problems
+   ```
+
+4. **Preview, then pay,** with `GATEWAY_URL` and `FULFILLMENT_PROXY` set as above:
+
+   ```bash
+   node pay-x402.mjs "$URL" --preview --signer coinbase
+   node pay-x402.mjs "$URL" --signer coinbase
+   ```
+
+Whoever holds the API key and the wallet secret controls the account, policy included. Keep the balance small.
+
 ## Refunds
 
 If the merchant never uses the transfer authorization (for example, the Share prompt is never answered), the payment ends `refund_available` after the delivery deadline. The deposit stays in the settlement vault until someone submits its refund. Any account with a little ETH on Arbitrum can submit it, and the refund always goes to the wallet that paid:
@@ -169,4 +201,4 @@ npm test
 npm test --prefix ../kit
 ```
 
-The tests run offline against stubs of the gateway, Privy, the merchant, and the chains. They need Node 24.3 or later. The first runs this demo's: its settings, its entry points and its bundle. The second runs the kit's, which this demo's payments go through.
+The tests run offline against stubs of the gateway, Privy, Coinbase, the merchant, and the chains. They need Node 24.3 or later. The first runs this demo's: its settings, its entry points and its bundle. The second runs the kit's, which this demo's payments go through.

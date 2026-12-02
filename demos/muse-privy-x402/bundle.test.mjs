@@ -25,7 +25,7 @@ test('the shipped modules are exactly what atum-pay.mjs imports, followed to the
     `${KIT}/agent/skill-command.mjs`, `${KIT}/atum/atum-gateway.mjs`, `${KIT}/atum/deposit-check.mjs`, `${KIT}/atum/purchase.mjs`,
     `${KIT}/merchants/x402-non-atum/x402-merchant.mjs`, `${KIT}/merchants/x402-non-atum/x402-send.mjs`, `${KIT}/runs/run-record.mjs`,
     `${KIT}/runs/run-rules.mjs`, `${KIT}/text.mjs`, `${KIT}/wallets/privy/privy-policy.mjs`, `${KIT}/wallets/privy/privy-signer.mjs`,
-    `${KIT}/wallets/privy/privy-wallet-admin.mjs`, `${KIT}/wallets/privy/privy-wallet.mjs`, 'atum-pay.mjs', 'stack.mjs',
+    `${KIT}/wallets/privy/privy-wallet-admin.mjs`, `${KIT}/wallets/privy/privy-wallet.mjs`, `${KIT}/wallets/wallet-state.mjs`, 'atum-pay.mjs', 'stack.mjs',
   ]);
 });
 
@@ -225,7 +225,7 @@ test('the bundle ships the skill, its config and its modules in messages Muse ha
   assert.deepEqual(Object.keys(files).sort(), [
     '.npmrc', 'SKILL.md', 'atum-gateway.mjs', 'atum-pay.mjs', 'authorization.ts', 'chain.ts', 'config.json', 'deposit-check.mjs', 'entry.ts', 'package-lock.json',
     'package.json', 'privy-policy.mjs', 'privy-signer.mjs', 'privy-wallet-admin.mjs', 'privy-wallet.mjs', 'purchase.mjs', 'run-record.mjs', 'run-rules.mjs',
-    'skill-command.mjs', 'skill.yaml', 'stack.mjs', 'text.mjs', 'x402-merchant.mjs', 'x402-send.mjs',
+    'skill-command.mjs', 'skill.yaml', 'stack.mjs', 'text.mjs', 'wallet-state.mjs', 'x402-merchant.mjs', 'x402-send.mjs',
   ]);
   // About 25k characters is the largest message the agent has re-typed correctly.
   for (const part of parts) assert.ok(part.message.length <= 25_000, `${part.message.length}`);

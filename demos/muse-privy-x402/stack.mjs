@@ -43,20 +43,23 @@ export const MAX_SOURCE_AMOUNT = x402Binding({ destination: DESTINATION, maxAmou
 
 const DEFAULT_RUNS_DIR = path.join(HERE, 'runs');
 
-/** The demo wallet's admin: its balance, its Privy policy, and the one-time Permit2 approval. */
-export const walletAdmin = privyWalletAdmin({
+/** The source chain and the limits every demo wallet is held to, whichever service holds its key. */
+export const WALLET_LIMITS = Object.freeze({
   ...SOURCE,
   maxDeposit: MAX_SOURCE_AMOUNT,
   // The most a demo payment takes from the wallet: the you.com price (5000) plus the 1% cap margin.
   typicalDeposit: 5050n,
   // Enough for a take and a retake.
   paymentsNeeded: 2n,
-  // The wallet has no owner key, so whoever holds the app secret controls it: keep it small.
+  // Whoever holds the wallet's API credentials controls it: keep it small.
   maxBalance: 5_000_000n,
   maxGas: 1_000_000_000_000_000n,
   maxApprove: 2_000_000n,
   defaultRunsDir: DEFAULT_RUNS_DIR,
 });
+
+/** The demo wallet's admin: its balance, its Privy policy, and the one-time Permit2 approval. */
+export const walletAdmin = privyWalletAdmin(WALLET_LIMITS);
 
 /** The source chain as refund-admin takes it. */
 export const REFUND_SOURCE = Object.freeze({
