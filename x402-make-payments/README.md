@@ -78,7 +78,7 @@ cp .env.example .env
 | Variable | Required | Description |
 |---|---|---|
 | `PRIVATE_KEY` | For real settlement | 0x-prefixed 32-byte hex private key for the payer wallet; the source account is derived from it. Must be funded. Leave it unset against the stub merchant and the client generates one per run. |
-| `RPC_URL` | No | Source-chain RPC URL (Base Sepolia). When set, the client approves the source token (Permit2) before signing, so the escrow deposit does not revert at settlement. Leave blank against the stub merchant. |
+| `RPC_URL` | No | Source-chain RPC URL (Base Sepolia). When set, the client approves the source token (Permit2) before signing, so the escrow deposit does not revert at settlement. It contacts this RPC only for a 402 that has already passed the trust check and the spend cap. Leave blank against the stub merchant. |
 | `MERCHANT_URL` | No | URL of the x402-gated resource. Defaults to `http://localhost:4020/paid`. |
 | `GATEWAY_URL` | No | The Atum gateway this payer trusts. Before signing, the client checks the escrow and roles in the merchant's 402 against this gateway's `GET /v1/defaults` and refuses a payment through any other. Defaults to Atum's production gateways. Set `http://localhost:4020` against the stub merchant (it answers for its own placeholder corridor), or a local devnet's gateway. It is the payer's choice and never comes from the 402. |
 
@@ -130,7 +130,7 @@ The shipped `.env.example` is wired for the **Base Sepolia → Tempo** testnet c
 
 1. `PRIVATE_KEY=` — the payer wallet's key.
 2. Fund that wallet on **Base Sepolia**: the source token (**USDC**, ~`0.06` to cover the `0.05` charge plus the 3% markup cap) and a little **ETH** for gas. For the reverse leg, also fund it on **Tempo** with `pathUSD` — that covers both the payment and gas, since Tempo has no native gas token (see the root README's `cast rpc tempo_fundAddress` faucet command).
-3. Set `RPC_URL=https://sepolia.base.org` (or the source chain you are paying from). The client then approves **Permit2** for you before signing, via `ensureSourceApproval` — the escrow pulls your funds through Permit2, so the approval has to exist or the deposit reverts at settlement. It reads the current allowance first and only sends a transaction when it falls short, so it is a no-op on later runs.
+3. Set `RPC_URL=https://sepolia.base.org` (or the source chain you are paying from). The client then approves **Permit2** for you before signing, via `ensureSourceApproval` — the escrow pulls your funds through Permit2, so the approval has to exist or the deposit reverts at settlement. It reads the current allowance first and only sends a transaction when it falls short, so it is a no-op on later runs. The 402 is checked against the trusted gateway and the spend cap first, so a 402 that fails either check never reaches the RPC, and the payment it sends is signed after the approval is confirmed, so its quote window is not spent waiting for the approval.
 
    Worth getting right up front: a deposit that reverts on-chain is a *terminal* settlement failure, and a terminal failure spends that purchase identifier for good.
 
