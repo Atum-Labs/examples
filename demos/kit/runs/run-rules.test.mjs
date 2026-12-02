@@ -1,7 +1,12 @@
 // Tests for nextStep: the one step the agent is told to take after a run, read from the run's record.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nextStep, statusOutcome, formatReceipt, statusStep } from './pay-core.mjs';
+import { nextStep } from './run-rules.mjs';
+import { statusOutcome, statusStep as gatewayStatusStep } from '../atum/atum-gateway.mjs';
+import { formatReceipt } from '../merchants/x402-non-atum/x402-merchant.mjs';
+import { TEST_DESTINATION } from '../test/test-support.mjs';
+
+const statusStep = (status) => gatewayStatusStep(status, { merchantChain: TEST_DESTINATION.chainName });
 
 const at = (i) => `2026-11-23T10:00:${String(i).padStart(2, '0')}.000Z`;
 /** A run record from event names and fields, in order. */
@@ -117,7 +122,7 @@ test('statusOutcome names the resume command it is given', () => {
 });
 
 test('formatReceipt names the resume command it is given', () => {
-  const text = formatReceipt({ result: { kind: 'unclear', reason: 'no answer' }, runDir: '/r/x', resumeCommand: SKILL_RESUME }).join('\n');
+  const text = formatReceipt({ result: { kind: 'unclear', reason: 'no answer' }, runDir: '/r/x', resumeCommand: SKILL_RESUME, destination: TEST_DESTINATION }).join('\n');
   assert.match(text, /node atum-pay\.mjs resume \/r\/x/);
   assert.doesNotMatch(text, /pay-x402/);
 });

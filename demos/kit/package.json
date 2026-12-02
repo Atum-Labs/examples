@@ -1,0 +1,23 @@
+{
+  "name": "demo-kit",
+  "private": true,
+  "type": "module",
+  "description": "The parts every demo is built from: run records, the Atum payment flow, merchant protocols, wallets and agent skills",
+  "engines": {
+    "node": ">=24.3"
+  },
+  "scripts": {
+    "test": "node --test --test-timeout=60000"
+  },
+  "dependencies": {
+    "@atumlabs/payment-gateway-client": "6.0.0",
+    "@x402/core": "2.17.0",
+    "@x402/evm": "2.17.0",
+    "ethers": "6.17.0",
+    "viem": "2.58.1"
+  },
+  "devDependencies": {
+    "@x402/express": "2.17.0",
+    "express": "4.21.2"
+  }
+}

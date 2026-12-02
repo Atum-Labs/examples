@@ -19,7 +19,11 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import { AbiCoder, Interface, Wallet, keccak256, toBeHex, zeroPadValue } from 'ethers';
-import { main, parseRefundPrehash, refundCalldata, ARBITRUM_ESCROW } from '../refund-admin.mjs';
+import { main } from '../refund-admin.mjs';
+import { parseRefundPrehash, refundCalldata, refundChain } from '../../kit/refunds/refund-admin.mjs';
+import { REFUND_SOURCE } from '../stack.mjs';
+
+const ARBITRUM_ESCROW = refundChain(REFUND_SOURCE).escrow;
 
 const FORK_URL = process.env.FORK_URL ?? 'https://arb1.arbitrum.io/rpc';
 const PORT = Number(process.env.REHEARSAL_PORT ?? 18546);

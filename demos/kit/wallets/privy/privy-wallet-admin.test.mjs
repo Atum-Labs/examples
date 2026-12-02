@@ -1,7 +1,11 @@
 // Tests for wallet-admin: the demo wallet's state, checks, and the one-time Permit2 approve.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { walletReport, readWallet, approve, refundsWaiting, refundFile, statusRefunds, adminConfig, privyWalletProblems, main, DEMO_POLICY, setUpPolicy, PRIVY_TIMEOUT_MS, ARBITRUM_USDC, PERMIT2 } from './wallet-admin.mjs';
+import { refundsWaiting, refundFile, statusRefunds, privyWalletProblems, PRIVY_TIMEOUT_MS, PERMIT2 } from './privy-wallet-admin.mjs';
+import { testWalletAdmin, TEST_SOURCE } from '../../test/test-support.mjs';
+
+const { walletReport, readWallet, approve, adminConfig, main, policy: DEMO_POLICY, setUpPolicy } = testWalletAdmin();
+const ARBITRUM_USDC = TEST_SOURCE.token;
 import { mkdtempSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';

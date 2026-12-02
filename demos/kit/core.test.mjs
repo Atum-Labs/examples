@@ -1,22 +1,31 @@
-// Tests for pay-core.mjs: the pure parts of pay-x402.
+// Tests for the pure parts of the purchase flow, the x402 merchant adapter and the raw-key wallet.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { Wallet, keccak256, toUtf8Bytes } from 'ethers';
 import { createSenderSigner } from '@atumlabs/payment-gateway-client';
 import { x402ResourceServer } from '@x402/core/server';
-import {
-  authorizationProblems, buildPayment, paymentParams, preSignCheck, classifySubmit, classifyRetry, preSendVerify, assertKeyOutside,
-  selectEntry, signRequest, formatQuote, formatStep, formatReceipt, resumePlan, parsePayerKey, depositOf, statusOutcome, cleanText, cleanLine,
-  unfinishedRun, submitRefusal, merchantUrlProblem, merchantTimeoutMs, signerFor, SUBMIT_MARGIN_MS, REQUEST_TRANSFER_AUTHORIZATION,
-} from './pay-core.mjs';
-import { saved402, baseEntry, authorizationFor, testSettler, preparedFor, ARBITRUM_DEFAULTS, FULFILLMENT_PROXY_0X1FAF } from './test-support.mjs';
+import { authorizationProblems, buildPayment, REQUEST_TRANSFER_AUTHORIZATION, formatReceipt as merchantReceipt } from './merchants/x402-non-atum/x402-merchant.mjs';
+import { classifyRetry, preSendVerify, merchantTimeoutMs } from './merchants/x402-non-atum/x402-send.mjs';
+import { classifySubmit, signRequest, formatQuote, depositOf, statusOutcome as gatewayStatusOutcome, signerFor, SUBMIT_MARGIN_MS } from './atum/atum-gateway.mjs';
+import { resumePlan, unfinishedRun, submitRefusal } from './runs/run-rules.mjs';
+import { parsePayerKey, assertKeyOutside } from './wallets/raw-key/raw-key-wallet.mjs';
+import { formatStep, cleanText, cleanLine, merchantUrlProblem } from './text.mjs';
+import { saved402, baseEntry, authorizationFor, testSettler, preparedFor, ARBITRUM_DEFAULTS, FULFILLMENT_PROXY_0X1FAF, testBinding, TEST_DESTINATION, TEST_SOURCE_ASSET } from './test/test-support.mjs';
+
+// The adapters bound to the test stack, under the names these tests use.
+const RESUME_COMMAND = 'pay-x402 resume';
+const selectEntry = (...args) => testBinding.selectEntry(...args);
+const paymentParams = (entry, opts) => testBinding.paymentParams(entry, { sourceAsset: TEST_SOURCE_ASSET, ...opts });
+const preSignCheck = (...args) => testBinding.preSignCheck(...args);
+const formatReceipt = (opts) => merchantReceipt({ resumeCommand: RESUME_COMMAND, destination: TEST_DESTINATION, ...opts });
+const statusOutcome = (status, opts) => gatewayStatusOutcome(status, { resumeCommand: RESUME_COMMAND, ...opts });
 
 const NOW = 1_795_000_000;
 const PAYER = '0x4D1B67108f3055E5c878212B937ADE895f299A63';
 const USDC_DOMAIN = { name: 'USD Coin', version: '2' };
 // Answers of a stock @x402/express 2.17 merchant to the paid retry.
-const retryFixture = (mode) => JSON.parse(readFileSync(new URL(`./fixtures/retry-${mode}.json`, import.meta.url), 'utf8'));
+const retryFixture = (mode) => JSON.parse(readFileSync(new URL(`./test/fixtures/retry-${mode}.json`, import.meta.url), 'utf8'));
 
 /** The job's checks on a transfer authorization for the you.com entry, at the Base block time NOW. */
 const check = (fa, over = {}) => authorizationProblems(fa, { entry: baseEntry(saved402('you')), nowSeconds: NOW, marginSeconds: 120, ...over });
@@ -322,7 +331,7 @@ test('signRequest refuses a signer that signs for another address than the depos
   await assert.rejects(signRequest(prepared, injectedSigner(other)), /does not sign for/);
 });
 
-const recordedQuote = () => JSON.parse(readFileSync(new URL('./fixtures/quote-arbitrum-usdc-5000.json', import.meta.url), 'utf8')).answer.body;
+const recordedQuote = () => JSON.parse(readFileSync(new URL('./test/fixtures/quote-arbitrum-usdc-5000.json', import.meta.url), 'utf8')).answer.body;
 
 test('formatQuote says what the payer pays, what the merchant gets and the fee', () => {
   const lines = formatQuote(recordedQuote(), { source: 'USDC on Arbitrum', destination: 'USDC on Base', decimals: 6 });

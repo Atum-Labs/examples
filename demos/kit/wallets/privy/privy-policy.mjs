@@ -1,11 +1,9 @@
 // The demo wallet's Privy policy: what Privy itself lets the wallet sign or send, on top
-// of the signer's own checks, so a caller that reaches Privy without pay-x402 (the agent with the
+// of the signer's own checks, so a caller that reaches Privy without the purchase flow (the agent with the
 // credential, a bug here) still gets only Permit2 deposits to the Atum escrow and the one approve.
 // The wallet has no owner, so whoever holds the app secret can still detach it: it narrows what the
 // credential can do through Privy, it doesn't replace keeping the secret.
-import { DEPOSIT_TYPED_DATA_TYPES, DEPOSIT_PRIMARY_TYPE, DEPOSIT_PINS } from './privy-signer.mjs';
-
-const PERMIT2 = '0x000000000022D473030F116dDEE9F6B43aC78BA3';
+import { DEPOSIT_TYPED_DATA_TYPES, DEPOSIT_PRIMARY_TYPE, DEPOSIT_PINS, PERMIT2 } from '../../atum/deposit-check.mjs';
 const APPROVE_ABI = [
   {
     type: 'function',
@@ -26,7 +24,7 @@ const hex = (n) => `0x${n.toString(16)}`;
  * pinned escrow, reserver and releaser, of at most `maxDeposit`, and the USDC approve of Permit2 for at
  * most `maxApprove`. Privy denies whatever no rule allows.
  */
-export function demoWalletPolicy({ network = 'eip155:42161', token, maxDeposit, maxApprove }) {
+export function demoWalletPolicy({ network, token, maxDeposit, maxApprove }) {
   const chainId = network.split(':')[1];
   const pins = DEPOSIT_PINS[network];
   const typedData = { types: DEPOSIT_TYPED_DATA_TYPES, primary_type: DEPOSIT_PRIMARY_TYPE };

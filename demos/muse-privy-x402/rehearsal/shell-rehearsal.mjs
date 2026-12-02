@@ -36,7 +36,7 @@ import { registerExactEvmScheme } from '@x402/evm/exact/facilitator';
 import { toFacilitatorEvmSigner } from '@x402/evm';
 import { createPublicClient, createWalletClient, defineChain, http } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
-import { saved402, baseEntry, authorizationFor, BASE_USDC } from '../test-support.mjs';
+import { saved402, baseEntry, authorizationFor, BASE_USDC } from '../../kit/test/test-support.mjs';
 import { main as atumPay } from '../atum-pay.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));

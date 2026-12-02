@@ -1,13 +1,66 @@
-// pay-x402: everything after the authorization arrives. The chain and fetch are injected, so
-// the unit tests, the anvil rehearsal and the mainnet run all go through this one function.
+// Everything after the authorization arrives, for an x402 merchant that doesn't use Atum. The chain and
+// fetch are injected, so the unit tests, the anvil rehearsal and the mainnet run all go through this
+// one function.
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Interface } from 'ethers';
 import { createPublicClient, defineChain, http } from 'viem';
-import { authorizationProblems, buildPayment, classifyRetry, preSendVerify, signedTransfer, merchantTimeoutMs, SENDING_EVENT, BASE_USDC } from './pay-core.mjs';
-import { stockVerifier } from '../../jobs/x402-pay-non-atum-merchants/src/chain.ts';
+import { authorizationProblems, buildPayment, signedTransfer } from '../../../../jobs/x402-pay-non-atum-merchants/src/authorization.ts';
+import { stockVerifier } from '../../../../jobs/x402-pay-non-atum-merchants/src/chain.ts';
+import { SENDING_EVENT } from '../../runs/run-rules.mjs';
 
 // Above Sentinel's approval prompt in Muse (one held a call 59 s).
 const RPC_TIMEOUT_MS = 90_000;
+
+const decodeHeader = (value) => JSON.parse(Buffer.from(value, 'base64').toString('utf8'));
+
+/**
+ * The merchant's answer to the paid retry: paid when its PAYMENT-RESPONSE says the settle
+ * succeeded, otherwise unclear with the merchant's own reason. Whether the authorization was used
+ * is then read from the chain, which decides what the receipt says.
+ */
+export function classifyRetry({ status, headers }) {
+  const paymentResponse = headers['payment-response'] ?? headers['x-payment-response'];
+  if (paymentResponse) {
+    const settle = decodeHeader(paymentResponse);
+    if (settle.success) return { kind: 'paid', transaction: settle.transaction };
+    return { kind: 'unclear', reason: `settle failed: ${settle.errorReason}` };
+  }
+  const required = headers['payment-required'];
+  const error = required ? decodeHeader(required).error : undefined;
+  return { kind: 'unclear', reason: `HTTP ${status}${error ? `: ${error}` : ''}` };
+}
+
+/**
+ * Runs the real facilitator verify (one function per RPC) on the payment about to be sent. A read
+ * failure moves to the next RPC; a refusal is about the payment itself and is final. Every RPC
+ * failing leaves the payment unverified, which the caller holds rather than sends.
+ */
+export async function preSendVerify(verifiers) {
+  const attempts = [];
+  for (const verify of verifiers) {
+    let result;
+    try {
+      result = await verify();
+    } catch (err) {
+      attempts.push(err instanceof Error ? err.message : String(err));
+      continue;
+    }
+    return result.isValid ? { ok: true, attempts } : { ok: false, reason: result.invalidReason, attempts };
+  }
+  return { ok: false, unverified: true, attempts };
+}
+
+// The facilitator refuses at settle once validBefore is closer than this.
+const SETTLE_MIN_SECONDS = 6;
+const MERCHANT_MIN_TIMEOUT_MS = 90_000;
+
+/**
+ * How long to wait for the merchant's answer: until its settle can no longer succeed, never less
+ * than 90 s. Cutting it earlier would drop the response of a merchant that still gets paid.
+ */
+export function merchantTimeoutMs({ validBefore, blockTime }) {
+  return Math.max(MERCHANT_MIN_TIMEOUT_MS, (Number(validBefore) - blockTime - SETTLE_MIN_SECONDS) * 1000);
+}
 
 /**
  * Sends a fulfillment authorization to the merchant, or holds it. Never throws once called: every
@@ -19,8 +72,8 @@ export async function sendAuthorization({ fa, paymentRequired, entry, url, margi
     return { kind: 'held', reason: 'held by --hold' };
   }
   const { message } = signedTransfer(fa);
-  // Time is the Base block time, not the local clock, and it only runs down, so a failure is
-  // terminal: hold the authorization and let it expire.
+  // Time is the merchant chain's block time, not the local clock, and it only runs down, so a failure
+  // is terminal: hold the authorization and let it expire.
   const problemsAt = (blockTime) => authorizationProblems(fa, { entry, nowSeconds: blockTime, marginSeconds, deadlineSeconds });
   const readUsed = async () => {
     try {
@@ -102,9 +155,9 @@ export async function sendAuthorization({ fa, paymentRequired, entry, url, margi
 }
 
 // ---------------------------------------------------------------------------------------------
-// The real chain: Base over JSON-RPC, with the real @x402/evm verify on a read-only signer.
+// The real chain: the merchant's EVM chain over JSON-RPC, with the real @x402/evm verify on a read-only signer.
 
-const usdc = new Interface([
+const eip3009Token = new Interface([
   'function authorizationState(address,bytes32) view returns (bool)',
   'function name() view returns (string)',
   'function version() view returns (string)',
@@ -122,16 +175,18 @@ export async function rpc(url, method, params = [], attempt = 0) {
   throw new Error(`${method} on ${new URL(url).host}: ${json.error.message}`);
 }
 
+const chainIdOf = (network) => Number(network.split(':')[1]);
+
 /**
- * The job's stock verify (chain.ts) on one Base RPC, as a function preSendVerify can call. It throws
- * when the RPC could not answer, so preSendVerify asks the next one; a refusal is the verify's answer.
- * `client` is the test seam.
+ * The job's stock verify (chain.ts) on one RPC of `network`, as a function preSendVerify can call. It
+ * throws when the RPC could not answer, so preSendVerify asks the next one; a refusal is the verify's
+ * answer. `client` is the test seam.
  */
-export function readOnlyVerifier(rpcUrl, { client } = {}) {
-  const chain = defineChain({ id: 8453, name: 'base', nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 }, rpcUrls: { default: { http: [rpcUrl] } } });
+export function readOnlyVerifier(rpcUrl, { network, client } = {}) {
+  const chain = defineChain({ id: chainIdOf(network), name: network, nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 }, rpcUrls: { default: { http: [rpcUrl] } } });
   // Above Sentinel's approval prompt in Muse (one held a call 59 s); viem's default is 10 s.
   const pub = client ?? createPublicClient({ chain, transport: http(rpcUrl, { timeout: 90_000, retryCount: 0 }) });
-  const verify = stockVerifier(pub, 'eip155:8453');
+  const verify = stockVerifier(pub, network);
   return (payload, entry) => async () => {
     try {
       return await verify(payload, entry);
@@ -150,17 +205,18 @@ async function firstAnswer(rpcs, fn) {
   throw last;
 }
 
-export function baseChain(rpcs) {
+/** The merchant's chain `network` and its EIP-3009 token `token`, read through `rpcs` in turn. */
+export function evmChain({ network, token, rpcs }) {
   return {
     blockTime: () => firstAnswer(rpcs, async (url) => Number((await rpc(url, 'eth_getBlockByNumber', ['latest', false])).timestamp)),
-    verifiers: () => rpcs.map((url) => readOnlyVerifier(url)),
+    verifiers: () => rpcs.map((url) => readOnlyVerifier(url, { network })),
     authorizationState: (from, nonce) => firstAnswer(rpcs, async (url) => {
-      const data = await rpc(url, 'eth_call', [{ to: BASE_USDC, data: usdc.encodeFunctionData('authorizationState', [from, nonce]) }, 'latest']);
-      return usdc.decodeFunctionResult('authorizationState', data)[0];
+      const data = await rpc(url, 'eth_call', [{ to: token, data: eip3009Token.encodeFunctionData('authorizationState', [from, nonce]) }, 'latest']);
+      return eip3009Token.decodeFunctionResult('authorizationState', data)[0];
     }),
-    /** The EIP-712 name and version of Base USDC, which the merchant's entry must name. */
-    usdcDomain: () => firstAnswer(rpcs, async (url) => {
-      const view = async (fn) => usdc.decodeFunctionResult(fn, await rpc(url, 'eth_call', [{ to: BASE_USDC, data: usdc.encodeFunctionData(fn) }, 'latest']))[0];
+    /** The token's EIP-712 name and version, which the merchant's entry must name. */
+    tokenDomain: () => firstAnswer(rpcs, async (url) => {
+      const view = async (fn) => eip3009Token.decodeFunctionResult(fn, await rpc(url, 'eth_call', [{ to: token, data: eip3009Token.encodeFunctionData(fn) }, 'latest']))[0];
       return { name: await view('name'), version: await view('version') };
     }),
   };

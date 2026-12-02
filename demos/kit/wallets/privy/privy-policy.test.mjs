@@ -2,14 +2,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { demoWalletPolicy, policyProblems } from './privy-policy.mjs';
-import { DEPOSIT_TYPED_DATA_TYPES, privySigner } from './privy-signer.mjs';
-import { preparedFor } from './test-support.mjs';
+import { privySigner } from './privy-signer.mjs';
+import { DEPOSIT_TYPED_DATA_TYPES } from '../../atum/deposit-check.mjs';
+import { preparedFor } from '../../test/test-support.mjs';
 import { Interface } from 'ethers';
 
 const ARBITRUM_USDC = '0xaf88d065e77c8cC2239327C5EDb3A432268e5831';
 const PERMIT2 = '0x000000000022D473030F116dDEE9F6B43aC78BA3';
 const PAYER = '0x4D1B67108f3055E5c878212B937ADE895f299A63';
-const policy = () => demoWalletPolicy({ token: ARBITRUM_USDC, maxDeposit: 101_000n, maxApprove: 2_000_000n });
+const policy = () => demoWalletPolicy({ network: 'eip155:42161', token: ARBITRUM_USDC, maxDeposit: 101_000n, maxApprove: 2_000_000n });
 const depositRule = () => policy().rules.find((r) => r.method === 'eth_signTypedData_v4');
 
 // Privy matches a typed-data condition only when its types are exactly the ones signed.
@@ -85,7 +86,7 @@ for (const [what, tweak] of Object.entries(tweaks)) {
   });
 }
 
-// The approve wallet-admin sends through eth_sendTransaction (wallet-admin.mjs approve).
+// The approve wallet-admin sends through eth_sendTransaction (privy-wallet-admin.mjs approve).
 const approveRequest = (amount, over = {}) => ({
   caip2: 'eip155:42161',
   transaction: { to: ARBITRUM_USDC, data: new Interface(['function approve(address,uint256)']).encodeFunctionData('approve', [PERMIT2, amount]) },

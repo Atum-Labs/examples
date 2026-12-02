@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import { createServer } from 'node:http';
 import assert from 'node:assert/strict';
 import { privySigner, privyEnv } from './privy-signer.mjs';
-import { preparedFor, ARBITRUM_DEFAULTS, FULFILLMENT_PROXY_0X1FAF } from './test-support.mjs';
+import { preparedFor, ARBITRUM_DEFAULTS, FULFILLMENT_PROXY_0X1FAF } from '../../test/test-support.mjs';
 import { createSenderSigner } from '@atumlabs/payment-gateway-client';
 import { privateKeyToAccount } from 'viem/accounts';
 import { keccak256, toUtf8Bytes } from 'ethers';

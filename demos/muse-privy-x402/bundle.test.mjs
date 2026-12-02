@@ -6,25 +6,35 @@ import { tmpdir } from 'node:os';
 import { execFileSync, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { importClosure, flatModules, installParts, uploadInstall, configFile, bundle, productionManifest, SKILL_DIR } from './bundle.mjs';
+import { importClosure, flatModules, installParts, uploadInstall, configFile as kitConfigFile, productionManifest, skillDirFor } from '../kit/agents/muse/muse-bundle.mjs';
+import { bundle } from './bundle.mjs';
+import { settingsProblems } from './atum-pay.mjs';
+
+const SKILL_DIR = skillDirFor('atum-pay');
+const configFile = (settings) => kitConfigFile(settings, { settingsProblems, secrets: ['PRIVY_AUTHORIZATION'], skillDir: SKILL_DIR });
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const read = (name) => readFileSync(path.join(HERE, name), 'utf8');
 
 const JOB = '../../jobs/x402-pay-non-atum-merchants/src';
+const KIT = '../kit';
 
-test('the shipped modules are exactly what atum-pay.mjs imports, followed to the end, the job included', () => {
+test('the shipped modules are exactly what atum-pay.mjs imports, followed to the end, the kit and the job included', () => {
   assert.deepEqual(importClosure('atum-pay.mjs', read).sort(), [
     `${JOB}/authorization.ts`, `${JOB}/chain.ts`, `${JOB}/entry.ts`,
-    'atum-pay.mjs', 'pay-core.mjs', 'pay-send.mjs', 'pay-x402.mjs', 'privy-policy.mjs', 'privy-signer.mjs', 'wallet-admin.mjs',
+    `${KIT}/agent/skill-command.mjs`, `${KIT}/atum/atum-gateway.mjs`, `${KIT}/atum/deposit-check.mjs`, `${KIT}/atum/purchase.mjs`,
+    `${KIT}/merchants/x402-non-atum/x402-merchant.mjs`, `${KIT}/merchants/x402-non-atum/x402-send.mjs`, `${KIT}/runs/run-record.mjs`,
+    `${KIT}/runs/run-rules.mjs`, `${KIT}/text.mjs`, `${KIT}/wallets/privy/privy-policy.mjs`, `${KIT}/wallets/privy/privy-signer.mjs`,
+    `${KIT}/wallets/privy/privy-wallet-admin.mjs`, `${KIT}/wallets/privy/privy-wallet.mjs`, 'atum-pay.mjs', 'stack.mjs',
   ]);
 });
 
-test('the job\'s modules ship beside the demo\'s, unchanged, and the demo imports them from there', () => {
+test('the kit\'s and the job\'s modules ship beside the demo\'s, and every import points beside it', () => {
   const modules = flatModules(importClosure('atum-pay.mjs', read), read);
   for (const name of ['entry.ts', 'authorization.ts', 'chain.ts']) assert.equal(modules[name], read(`${JOB}/${name}`), name);
-  assert.match(modules['pay-core.mjs'], /from '\.\/authorization\.ts';/);
-  assert.match(modules['pay-send.mjs'], /from '\.\/chain\.ts';/);
+  assert.match(modules['x402-merchant.mjs'], /from '\.\/authorization\.ts';/);
+  assert.match(modules['x402-send.mjs'], /from '\.\/chain\.ts';/);
+  assert.match(modules['atum-pay.mjs'], /from '\.\/skill-command\.mjs';/);
   for (const [name, text] of Object.entries(modules)) assert.doesNotMatch(text, /from '\.\.\//, name);
 });
 
@@ -58,7 +68,7 @@ function install(parts, dir) {
 test('the parts each fit the limit and, run in order, write every file byte for byte', () => {
   const files = shipped();
   const dir = path.join(mkdtempSync(path.join(tmpdir(), 'bundle-')), 'atum-pay');
-  const parts = installParts({ files, dir, limit: 8000 });
+  const parts = installParts({ files, dir, limit: 8000, name: 'atum-pay' });
   assert.ok(parts.length > 1);
   for (const part of parts) assert.ok(part.message.length <= 8000, `part of ${part.message.length}`);
   install(parts, dir);
@@ -69,11 +79,11 @@ test('the parts each fit the limit and, run in order, write every file byte for 
 test('the last part checks every file against its sha256, and a single changed byte fails it', () => {
   const files = shipped();
   const good = path.join(mkdtempSync(path.join(tmpdir(), 'bundle-')), 'atum-pay');
-  install(installParts({ files, dir: good, limit: 8000 }), good);
+  install(installParts({ files, dir: good, limit: 8000, name: 'atum-pay' }), good);
   assert.ok(readdirSync(good).includes('SHA256SUMS'));
 
   // Installed over the good copy: the failed check leaves every file as it was.
-  const parts = installParts({ files, dir: good, limit: 8000 });
+  const parts = installParts({ files, dir: good, limit: 8000, name: 'atum-pay' });
   const i = parts.findIndex((p) => p.script.includes('export function'));
   parts[i] = { ...parts[i], script: parts[i].script.replace('export function', 'export functiom') };
   assert.throws(() => install(parts, good), /FAILED|did NOT match/);
@@ -87,7 +97,7 @@ function uploaded({ files, name = undefined }) {
   const uploads = path.join(root, 'uploads');
   mkdirSync(uploads);
   const dir = path.join(root, 'atum-pay');
-  const upload = uploadInstall({ files, dir, uploads });
+  const upload = uploadInstall({ files, dir, uploads, name: 'atum-pay' });
   writeFileSync(path.join(uploads, name ?? upload.name), upload.archive);
   return { dir, uploads, upload };
 }
@@ -105,7 +115,7 @@ test('the archive is found by its sha256 whatever name the chat saved it under',
   const files = shipped();
   const { dir, upload } = uploaded({ files, name: 'atum-pay (1).tgz' });
   execFileSync('bash', ['-c', upload.script], { stdio: 'pipe' });
-  assert.equal(readFileSync(path.join(dir, 'pay-core.mjs'), 'utf8'), files['pay-core.mjs']);
+  assert.equal(readFileSync(path.join(dir, 'purchase.mjs'), 'utf8'), files['purchase.mjs']);
 });
 
 test('without the archive among the uploads the install stops, naming it, and leaves the installed skill as it was', () => {
@@ -113,7 +123,7 @@ test('without the archive among the uploads the install stops, naming it, and le
   const { dir, uploads, upload } = uploaded({ files });
   execFileSync('bash', ['-c', upload.script], { stdio: 'pipe' });
   // Another bundle's archive is attached instead: its sha256 doesn't match.
-  const other = uploadInstall({ files: { ...files, 'pay-core.mjs': `${files['pay-core.mjs']}// other\n` }, dir, uploads });
+  const other = uploadInstall({ files: { ...files, 'purchase.mjs': `${files['purchase.mjs']}// other\n` }, dir, uploads });
   writeFileSync(path.join(uploads, upload.name), other.archive);
   let out = '';
   try {
@@ -133,7 +143,7 @@ test('an attachment swapped between its hash and its extraction installs nothing
   execFileSync('bash', ['-c', upload.script], { stdio: 'pipe' });
   // Another archive, consistent with its own SHA256SUMS, copied over the attachment when tar runs.
   const other = path.join(mkdtempSync(path.join(tmpdir(), 'bundle-')), 'other.tgz');
-  writeFileSync(other, uploadInstall({ files: { ...files, 'SKILL.md': 'swapped\n' }, dir, uploads }).archive);
+  writeFileSync(other, uploadInstall({ files: { ...files, 'SKILL.md': 'swapped\n' }, dir, uploads, name: 'atum-pay' }).archive);
   const bin = mkdtempSync(path.join(tmpdir(), 'bin-'));
   const realTar = execFileSync('bash', ['-c', 'command -v tar'], { encoding: 'utf8' }).trim();
   writeFileSync(path.join(bin, 'tar'), `#!/bin/sh\ncp '${other}' '${path.join(uploads, upload.name)}'\nexec '${realTar}' "$@"\n`, { mode: 0o755 });
@@ -149,7 +159,7 @@ test('the archive is found when the chat saved it under a name with a backslash'
   const bin = mkdtempSync(path.join(tmpdir(), 'bin-'));
   writeFileSync(path.join(bin, 'sha256sum'), '#!/bin/sh\nexec shasum -a 256 "$@"\n', { mode: 0o755 });
   execFileSync('bash', ['-c', upload.script], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, stdio: 'pipe' });
-  assert.equal(readFileSync(path.join(dir, 'pay-core.mjs'), 'utf8'), files['pay-core.mjs']);
+  assert.equal(readFileSync(path.join(dir, 'purchase.mjs'), 'utf8'), files['purchase.mjs']);
 });
 
 /** A bin dir whose npm and node only record that they ran, and the file they record to. */
@@ -174,7 +184,7 @@ test('the finish message checks the files against this bundle before npm runs, t
   assert.match(ran, /^node atum-pay\.mjs balance/m);
 
   writeFileSync(tools.ran, '');
-  writeFileSync(path.join(dir, 'pay-core.mjs'), `${read('pay-core.mjs')}// changed\n`);
+  writeFileSync(path.join(dir, 'purchase.mjs'), `${read('../kit/atum/purchase.mjs')}// changed\n`);
   assert.throws(() => execFileSync('bash', ['-c', finishScript], { env, stdio: 'pipe' }));
   assert.equal(readFileSync(tools.ran, 'utf8'), '', 'neither npm nor node ran');
 });
@@ -185,7 +195,7 @@ test('installing over the probe skill removes its files by name and leaves every
   mkdirSync(path.join(dir, 'node_modules', 'viem'), { recursive: true });
   mkdirSync(path.join(dir, 'runs', 'a-run'), { recursive: true });
   for (const name of ['probe.mjs', 'verify.mjs', 'typed-data.json', 'signatures/privy-header.json', 'runs/a-run/events.jsonl']) writeFileSync(path.join(dir, name), 'old\n');
-  install(installParts({ files: shipped(), dir, limit: 8000 }), dir);
+  install(installParts({ files: shipped(), dir, limit: 8000, name: 'atum-pay' }), dir);
   for (const gone of ['probe.mjs', 'verify.mjs', 'typed-data.json', 'signatures']) assert.equal(existsSync(path.join(dir, gone)), false, gone);
   for (const kept of ['node_modules/viem', 'runs/a-run/events.jsonl']) assert.ok(existsSync(path.join(dir, kept)), kept);
 });
@@ -212,7 +222,11 @@ test('config.json is built from the settings, refusing what atum-pay would refus
 
 test('the bundle ships the skill, its config and its modules in messages Muse has taken, then a finish message', () => {
   const { parts, finish, files } = bundle(SETTINGS, { read });
-  assert.deepEqual(Object.keys(files).sort(), ['.npmrc', 'SKILL.md', 'atum-pay.mjs', 'authorization.ts', 'chain.ts', 'config.json', 'entry.ts', 'package-lock.json', 'package.json', 'pay-core.mjs', 'pay-send.mjs', 'pay-x402.mjs', 'privy-policy.mjs', 'privy-signer.mjs', 'skill.yaml', 'wallet-admin.mjs']);
+  assert.deepEqual(Object.keys(files).sort(), [
+    '.npmrc', 'SKILL.md', 'atum-gateway.mjs', 'atum-pay.mjs', 'authorization.ts', 'chain.ts', 'config.json', 'deposit-check.mjs', 'entry.ts', 'package-lock.json',
+    'package.json', 'privy-policy.mjs', 'privy-signer.mjs', 'privy-wallet-admin.mjs', 'privy-wallet.mjs', 'purchase.mjs', 'run-record.mjs', 'run-rules.mjs',
+    'skill-command.mjs', 'skill.yaml', 'stack.mjs', 'text.mjs', 'x402-merchant.mjs', 'x402-send.mjs',
+  ]);
   // About 25k characters is the largest message the agent has re-typed correctly.
   for (const part of parts) assert.ok(part.message.length <= 25_000, `${part.message.length}`);
   assert.match(parts[0].message, /\/home\/hatch\/workspace\/custom-skills\/atum-pay/);

@@ -1,9 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { sendAuthorization, readOnlyVerifier } from './pay-send.mjs';
-import { buildPayment, preSendVerify, sentBefore } from './pay-core.mjs';
-import { saved402, baseEntry, authorizationFor, testSettler } from './test-support.mjs';
+import { sendAuthorization, readOnlyVerifier as verifierOn, preSendVerify } from './x402-send.mjs';
+import { buildPayment } from './x402-merchant.mjs';
+import { sentBefore } from '../../runs/run-rules.mjs';
+import { saved402, baseEntry, authorizationFor, testSettler } from '../../test/test-support.mjs';
+
+const readOnlyVerifier = (rpcUrl, opts = {}) => verifierOn(rpcUrl, { network: 'eip155:8453', ...opts });
 
 const NOW = 1_795_000_000;
 const BASE_USDC_LOWER = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
@@ -47,7 +50,7 @@ test('sendAuthorization with hold never contacts the merchant', async () => {
 });
 
 const stockAnswer = (mode) => {
-  const f = JSON.parse(readFileSync(new URL(`./fixtures/retry-${mode}.json`, import.meta.url), 'utf8'));
+  const f = JSON.parse(readFileSync(new URL(`../../test/fixtures/retry-${mode}.json`, import.meta.url), 'utf8'));
   return new Response(f.body, { status: f.status, headers: f.headers });
 };
 

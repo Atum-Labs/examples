@@ -1,4 +1,5 @@
-// Tests for the shell's run bookkeeping: the per-URL claim, the release of unsubmitted runs, and the signer the env selects.
+// Tests for the purchase flow's run bookkeeping: the per-URL claim, the release of unsubmitted runs, and the
+// wallets it pays with, on the test stack.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readdirSync, readFileSync, writeFileSync, utimesSync } from 'node:fs';
@@ -7,12 +8,30 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { claimRun, releaseIfNotSubmitted, recordFailure, pay, resume, loadPayer, newRequestId, payerAddress, config } from './pay-x402.mjs';
+import { pay as kitPay, resume as kitResume } from './purchase.mjs';
+import { claimRun, releaseIfNotSubmitted, recordFailure } from '../runs/run-record.mjs';
+import { nextStep } from '../runs/run-rules.mjs';
+import { newRequestId, SUBMIT_MARGIN_MS } from './atum-gateway.mjs';
+import { rawKeyWallet } from '../wallets/raw-key/raw-key-wallet.mjs';
+import { privyWallet } from '../wallets/privy/privy-wallet.mjs';
+import { UsageError } from '../runs/run-record.mjs';
 import { createServer } from 'node:http';
 import { privateKeyToAccount } from 'viem/accounts';
 import { keccak256, toUtf8Bytes, Interface } from 'ethers';
-import { preparedFor, captured, stubWorld, saved402, baseEntry, authorizationFor, FULFILLMENT_PROXY_0X1FAF } from './test-support.mjs';
-import { SUBMIT_MARGIN_MS, nextStep } from './pay-core.mjs';
+import { preparedFor, captured, stubWorld, saved402, baseEntry, authorizationFor, FULFILLMENT_PROXY_0X1FAF, testPurchaseConfig } from '../test/test-support.mjs';
+
+const KIT_DIR = fileURLToPath(new URL('..', import.meta.url));
+const WALLETS = { raw: rawKeyWallet({ appDir: KIT_DIR }), privy: privyWallet };
+/** The test stack's cfg from `env`, as a demo builds it; GATEWAY_URL and FULFILLMENT_PROXY are required. */
+const config = (env = process.env) => {
+  for (const name of ['GATEWAY_URL', 'FULFILLMENT_PROXY']) if (!env[name]) throw new UsageError(`${name} is not set`);
+  return testPurchaseConfig(env, { resumeCommand: 'pay-x402 resume' });
+};
+// What a shell CLI does with --signer: pick the wallet adapter that pays.
+const pay = (url, { signerKind = 'raw', ...opts } = {}, cfg = config()) => kitPay(url, opts, { ...cfg, wallet: WALLETS[signerKind] });
+const resume = (runDir, cfg = config()) => kitResume(runDir, cfg);
+const loadPayer = (kind, cfg) => WALLETS[kind].load(cfg);
+const payerAddress = (kind, cfg) => WALLETS[kind].address(cfg);
 
 const URL_A = 'https://api.you.com/v1/search?query=x&count=10';
 const tempCfg = () => ({ runsDir: mkdtempSync(path.join(tmpdir(), 'pay-x402-runs-')) });
@@ -80,7 +99,7 @@ test('releaseIfNotSubmitted releases a run that stopped before submitting, and o
 // Two processes claiming one URL at once, each pausing between its check and its start: only the
 // lock keeps the second from passing the check before the first has started.
 function claimInChild(runsDir) {
-  const module = fileURLToPath(new URL('./pay-x402.mjs', import.meta.url));
+  const module = fileURLToPath(new URL('../runs/run-record.mjs', import.meta.url));
   const code = `
     const { claimRun } = await import(${JSON.stringify(module)});
     const claim = await claimRun({ runsDir: ${JSON.stringify(runsDir)} }, ${JSON.stringify(URL_A)}, {
@@ -103,7 +122,7 @@ test('claimRun keeps two processes claiming one URL at once from both starting',
 
 // A process whose clock is frozen at FROZEN_MS, claiming `url`: two of them start in the same millisecond.
 function claimFrozenInChild(runsDir, url) {
-  const module = fileURLToPath(new URL('./pay-x402.mjs', import.meta.url));
+  const module = fileURLToPath(new URL('../runs/run-record.mjs', import.meta.url));
   const code = `
     const Real = Date;
     globalThis.Date = class extends Real {
@@ -281,7 +300,7 @@ test('--signer privy binds the signer to the chain of SOURCE_ASSET', () => {
 // USDC domain), the gateway (production's recorded defaults, counting submits) and a Privy that answers
 // every sign the way the real one answers a past privy-request-expiry (recorded 2026-11-20).
 async function privyPayStub() {
-  const fixture = (name) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8'));
+  const fixture = (name) => JSON.parse(readFileSync(new URL(`../test/fixtures/${name}`, import.meta.url), 'utf8'));
   const saved = fixture('you-402.json');
   const defaults = { 'eip155:42161': fixture('defaults-eip155-42161.json'), 'eip155:8453': fixture('defaults-eip155-8453.json') };
   const usdc = new Interface(['function name() view returns (string)', 'function version() view returns (string)']);
@@ -506,7 +525,7 @@ test('resume holds an authorization valid past the run deadline and never pays t
   t.after(() => world.close());
   const cfg = config({ ...offline(tempCfg().runsDir), GATEWAY_URL: world.url, BASE_RPC_URLS: world.rpcUrl });
   const run = await claimRun(cfg, world.merchantUrl, { paying: true });
-  run.save('402.json', readFileSync(new URL('./fixtures/you-402.json', import.meta.url), 'utf8'));
+  run.save('402.json', readFileSync(new URL('../test/fixtures/you-402.json', import.meta.url), 'utf8'));
   run.save('prepared.json', { fulfillment_deadline: new Date(deadlineS * 1000).toISOString() });
   run.event('submit', { requestId: 'r1' });
   run.event('payment', { paymentId: '0xp' });

@@ -11,3 +11,5 @@ Demos are not jobs:
 | Demo | Agent | Wallet | Merchant | Job |
 | --- | --- | --- | --- | --- |
 | [`muse-privy-x402`](muse-privy-x402) | Muse | Privy server wallet, USDC on Arbitrum | you.com search API, x402 on Base, mainnet | [`x402-pay-non-atum-merchants`](../jobs/x402-pay-non-atum-merchants) |
+
+Demos are built from the [demo kit](kit): the purchase flow, run records, and the agent's command are the same for every stack, with adapters for each agent, wallet and merchant protocol. A new demo is a folder with a `stack.mjs` that picks those parts and names its chains, tokens and limits. The kit's README says how.

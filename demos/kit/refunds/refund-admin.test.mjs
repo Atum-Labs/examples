@@ -7,13 +7,19 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createServer } from 'node:http';
 import { keccak256, toUtf8Bytes, Interface, Transaction, Wallet } from 'ethers';
-import { parseRefundPrehash, witnessProblems, signatureProblem, refundCalldata, main } from './refund-admin.mjs';
+import { parseRefundPrehash, witnessProblems as witnessProblemsOn, signatureProblem, refundCalldata, refundChain, main as refundMain } from './refund-admin.mjs';
+import { TEST_SOURCE } from '../test/test-support.mjs';
 
-const fixture = (name) => JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8'));
+// The test stack's source chain, as a demo names it to refund-admin.
+const SOURCE = { network: TEST_SOURCE.network, chainName: TEST_SOURCE.chainName, rpcSetting: TEST_SOURCE.rpcSetting, defaultRpc: TEST_SOURCE.defaultRpc, defaultRunsDir: '/nonexistent-runs' };
+const witnessProblems = (parsed, opts) => witnessProblemsOn(parsed, { ...refundChain(SOURCE), ...opts });
+const main = (argv, env, deps) => refundMain(argv, env, { source: SOURCE, ...deps });
+
+const fixture = (name) => JSON.parse(readFileSync(new URL(`../test/fixtures/${name}.json`, import.meta.url), 'utf8'));
 const available = fixture('refund-available');
 // What the real escrow did on the rehearsal's Arbitrum fork (rehearsal/refund-rehearsal.mjs): the calldata it
 // accepted for this refund, and its revert data.
-const GOLDEN_CALLDATA = readFileSync(new URL('./fixtures/refund-calldata.hex', import.meta.url), 'utf8').trim();
+const GOLDEN_CALLDATA = readFileSync(new URL('../test/fixtures/refund-calldata.hex', import.meta.url), 'utf8').trim();
 const forkReverts = fixture('refund-reverts');
 const { variants } = fixture('refund-available-variants');
 

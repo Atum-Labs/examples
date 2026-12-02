@@ -8,8 +8,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Wallet, keccak256, toUtf8Bytes } from 'ethers';
 import { main, envProblems, stepLine } from './atum-pay.mjs';
-import { stubWorld, captured } from './test-support.mjs';
-import { claimRun } from './pay-x402.mjs';
+import { stubWorld, captured } from '../kit/test/test-support.mjs';
+import { claimRun } from '../kit/runs/run-record.mjs';
 
 const SKILL_DIR = path.dirname(fileURLToPath(import.meta.url));
 

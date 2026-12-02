@@ -14,7 +14,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
-import { bundle, SKILL_DIR } from '../bundle.mjs';
+import { bundle } from '../bundle.mjs';
+import { skillDirFor } from '../../kit/agents/muse/muse-bundle.mjs';
+
+const SKILL_DIR = skillDirFor('atum-pay');
 
 // The agent sandbox's versions.
 const NODE_IMAGE = 'node:24.22.1';

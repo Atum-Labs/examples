@@ -6,12 +6,65 @@
 import { readFileSync } from 'node:fs';
 import { Wallet, TypedDataEncoder, getAddress, keccak256, toUtf8Bytes } from 'ethers';
 import { PaymentGatewayClient } from '@atumlabs/payment-gateway-client';
-import { paymentParams, decode402 } from './pay-core.mjs';
+import path from 'node:path';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { x402Binding, x402Merchant, decode402 } from '../merchants/x402-non-atum/x402-merchant.mjs';
+import { privyWalletAdmin } from '../wallets/privy/privy-wallet-admin.mjs';
 
 /** The mainnet fulfillment proxy that can authorize (the demo names it through FULFILLMENT_PROXY). */
 export const FULFILLMENT_PROXY_0X1FAF = '0x1FaF7640110Fb09BaD288dBEf5B4f676b0eC1932';
 
-export { BASE_USDC } from './pay-core.mjs';
+// The stack the kit's tests pay with, the one the saved fixtures were recorded on: a wallet on Arbitrum
+// paying merchants on Base in USDC, at most 0.10 USDC a payment.
+export const BASE_USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
+export const TEST_SOURCE = Object.freeze({
+  network: 'eip155:42161',
+  token: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831',
+  symbol: 'USDC',
+  decimals: 6,
+  label: 'USDC on Arbitrum',
+  chainName: 'Arbitrum',
+  rpcSetting: 'ARBITRUM_RPC_URL',
+  defaultRpc: 'https://arb1.arbitrum.io/rpc',
+});
+export const TEST_SOURCE_ASSET = `${TEST_SOURCE.network}/erc20:${TEST_SOURCE.token}`;
+export const TEST_DESTINATION = Object.freeze({ network: 'eip155:8453', token: BASE_USDC, decimals: 6, label: 'USDC on Base', chainName: 'Base' });
+export const TEST_MAX_AMOUNT = 100000n;
+export const testBinding = x402Binding({ destination: TEST_DESTINATION, maxAmount: TEST_MAX_AMOUNT });
+
+/** The wallet admin for the test stack's Privy wallet, with the demo's limits unless `over` changes them. */
+export function testWalletAdmin(over = {}) {
+  return privyWalletAdmin({
+    ...TEST_SOURCE,
+    maxDeposit: testBinding.maxSourceAmount,
+    typicalDeposit: 5050n,
+    paymentsNeeded: 2n,
+    maxBalance: 5_000_000n,
+    maxGas: 1_000_000_000_000_000n,
+    maxApprove: 2_000_000n,
+    defaultRunsDir: path.join(tmpdir(), 'kit-test-runs'),
+    ...over,
+  });
+}
+
+/**
+ * The purchase flow's cfg for the test stack, from settings in the environment's shape (GATEWAY_URL,
+ * FULFILLMENT_PROXY, BASE_RPC_URLS, PAY_X402_RUNS), paying with `wallet`.
+ */
+export function testPurchaseConfig(env, { wallet, resumeCommand = 'test resume', merchant = {} } = {}) {
+  return {
+    gateway: env.GATEWAY_URL,
+    proxy: env.FULFILLMENT_PROXY,
+    sourceAsset: env.SOURCE_ASSET ?? TEST_SOURCE_ASSET,
+    sourceLabel: env.SOURCE_LABEL ?? TEST_SOURCE.label,
+    runsDir: env.PAY_X402_RUNS ?? mkdtempSync(path.join(tmpdir(), 'kit-runs-')),
+    resumeCommand,
+    merchant: x402Merchant({ destination: TEST_DESTINATION, maxAmount: TEST_MAX_AMOUNT, rpcs: env.BASE_RPC_URLS ? env.BASE_RPC_URLS.split(',') : ['http://127.0.0.1:9'], ...merchant }),
+    wallet,
+    env,
+  };
+}
 export const TEST_SETTLER_KEY = keccak256(toUtf8Bytes('demo test settler, holds nothing'));
 export const testSettler = new Wallet(TEST_SETTLER_KEY);
 
@@ -26,7 +79,7 @@ const TYPES = {
   ],
 };
 
-/** The saved 402 of a merchant, decoded the way pay-x402 decodes it. */
+/** The saved 402 of a merchant, decoded the way the x402 merchant adapter decodes it. */
 export function saved402(name) {
   return decode402(JSON.parse(readFileSync(new URL(`./fixtures/${name}-402.json`, import.meta.url), 'utf8')));
 }
@@ -105,7 +158,7 @@ export const ARBITRUM_DEFAULTS = {
 
 /** The request the real client prepares offline for `merchant`'s entry, paid by `payer`. */
 export async function preparedFor(merchant, over = {}, { payer = PAYER } = {}) {
-  const params = { ...paymentParams(baseEntry(saved402(merchant)), { payer, requestId: 'pay-x402-test', token: ON_CHAIN_USDC, proxy: FULFILLMENT_PROXY_0X1FAF }), ...over };
+  const params = { ...testBinding.paymentParams(baseEntry(saved402(merchant)), { payer, requestId: 'pay-x402-test', token: ON_CHAIN_USDC, proxy: FULFILLMENT_PROXY_0X1FAF, sourceAsset: TEST_SOURCE_ASSET }), ...over };
   params.resolvedDefaults = { source: ARBITRUM_DEFAULTS, ...params.resolvedDefaults };
   return new PaymentGatewayClient({ BASE: 'http://127.0.0.1:9' }).preparePaymentRequest(params);
 }
@@ -148,7 +201,7 @@ export async function stubWorld({ statuses = {}, quote = 'ok', usdc = 1_000_000n
       if (body.method === 'eth_getBlockByNumber') return reply({ timestamp: `0x${Math.floor(Date.now() / 1000).toString(16)}` });
       const data = body.params[0].data;
       if (data.startsWith('0x70a08231') || data.startsWith('0xdd62ed3e')) return reply(AbiCoder.defaultAbiCoder().encode(['uint256'], [usdc]));
-      // name() and version() of Base USDC, the only reads pay-x402 makes before signing.
+      // name() and version() of Base USDC, the only reads the purchase flow makes before signing.
       return reply(AbiCoder.defaultAbiCoder().encode(['string'], [data === '0x06fdde03' ? 'USD Coin' : '2']));
     }
     if (url.pathname === '/v1/defaults') return send(200, defaults[url.searchParams.get('chain_id')] ?? defaults['eip155:8453']);

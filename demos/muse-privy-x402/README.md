@@ -28,14 +28,13 @@ So this demo pays merchants that take `exact` USDC on Base and name the token's 
 
 ## What the demo adds to the job
 
-The demo imports the payment from the job, and `bundle.mjs` ships those files in the skill. Everything in this folder is what an agent needs around the payment: a wallet it can't drain, an install, runs it can resume, and refunds.
+The demo imports the payment from the job, and `bundle.mjs` ships those files in the skill. What an agent needs around the payment (a wallet it can't drain, an install, runs it can resume, and refunds) comes from the [demo kit](../kit), which any stack can build on. This folder picks the parts for Muse, Privy and x402 and names the chains, tokens and limits.
 
 | File | What it does |
 | --- | --- |
-| `pay-x402.mjs` | Pays one URL: reads the `402`, checks it can be paid, gets a quote, deposits, waits for the transfer authorization, and retries the merchant with it. Run it from a shell or a shell agent. |
-| `pay-core.mjs`, `pay-send.mjs` | Bind the payment from [`x402-pay-non-atum-merchants`](../../jobs/x402-pay-non-atum-merchants) to this demo (USDC on Base mainnet, the 0.10 USDC cap, the pinned fulfillment proxy) and run the send with several Base RPCs. |
-| `atum-pay.mjs` and `SKILL.md` | The Muse skill: the one command the agent runs, and the instructions it follows. Every output ends with one `next:` line that tells the agent what to do. |
-| `privy-signer.mjs`, `privy-policy.mjs` | Signs the deposit through a Privy server wallet, and the Privy policy that limits what the wallet can sign. |
+| `stack.mjs` | This demo's stack: the source and destination (USDC on Arbitrum, USDC on Base mainnet), the 0.10 USDC cap, the pinned fulfillment proxy, and the wallet's limits. |
+| `atum-pay.mjs` and `SKILL.md` | The Muse skill: the one command the agent runs, and the instructions it follows. Every output ends with one `next:` line that tells the agent what to do. The command is the kit's; this file adds the settings, the Privy credential check and the wallet's balance. |
+| `pay-x402.mjs` | Pays one URL from a shell or a shell agent, with a raw key file, or the Privy wallet with `--signer privy`. |
 | `wallet-admin.mjs` | The wallet's balance, its Privy policy, and the one-time Permit2 approval. |
 | `bundle.mjs` | Builds the archive and message that install the skill in Muse. |
 | `refund-admin.mjs` | Submits the refund of a deposit whose transfer authorization was never used. |
@@ -46,14 +45,15 @@ The demo imports the payment from the job, and `bundle.mjs` ships those files in
 - **A wallet on Arbitrum** with USDC (1 USDC covers many payments) and about 0.0005 ETH for gas.
 - **A URL to buy.** The examples below use you.com's search API, which answers `402` without an account.
 
-Install once, here and in the job the demo imports from:
+Install once, here and in the kit and the job the demo imports from:
 
 ```bash
 npm ci
+npm ci --prefix ../kit
 npm ci --prefix ../../jobs/x402-pay-non-atum-merchants
 ```
 
-The installed Muse skill needs only the first: there, the job's files sit beside the demo's and use its packages.
+The installed Muse skill needs only the first: there, the kit's and the job's files sit beside the demo's and use its packages.
 
 ## Run it in Muse
 
@@ -166,6 +166,7 @@ REFUND_SUBMITTER_KEY=0xKeyThatPaysGas node refund-admin.mjs --payment <payment-i
 
 ```bash
 npm test
+npm test --prefix ../kit
 ```
 
-The tests run offline against stubs of the gateway, Privy, the merchant, and the chains. They need Node 24.3 or later.
+The tests run offline against stubs of the gateway, Privy, the merchant, and the chains. They need Node 24.3 or later. The first runs this demo's: its settings, its entry points and its bundle. The second runs the kit's, which this demo's payments go through.
