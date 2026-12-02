@@ -6,7 +6,7 @@
 import "dotenv/config";
 import { randomBytes } from "node:crypto";
 import { ethers } from "ethers";
-import { Receipt } from "mppx";
+import { Credential, Receipt } from "mppx";
 import { Mppx } from "mppx/client";
 import {
   registerClient,
@@ -120,14 +120,19 @@ async function assertSignerOnNetwork(provider: ethers.Provider, caip2: string): 
 }
 
 // Optional: when RPC_URL is set, approve the source token (Permit2) before paying so the
-// escrow deposit does not revert at settlement. The token, chain, and exact amount come
-// from the 402 challenge, and this handler is awaited before the signed retry. Leave
-// RPC_URL unset against the default stub merchant — there is no real chain to approve on.
+// escrow deposit does not revert at settlement. The token, the chain, and the amount the
+// allowance must cover come from the 402 challenge. Leave RPC_URL unset against the
+// default stub merchant — there is no real chain to approve on.
+//
+// This runs from attemptPurchase below rather than from an mppx event handler: mppx
+// discards errors thrown by its handlers, so a handler could not stop a purchase on a
+// chain mismatch or a failed approval.
+type ChallengeSource = AtumEscrowChallenge["request"]["source"];
+let prepareSource: ((source: ChallengeSource) => Promise<void>) | undefined;
 if (RPC_URL) {
   const provider = new ethers.JsonRpcProvider(RPC_URL);
   const signer = new ethers.Wallet(privateKey, provider);
-  mppx.onChallengeReceived(async ({ challenge }) => {
-    const { source } = (challenge as AtumEscrowChallenge).request;
+  prepareSource = async (source) => {
     // The challenge names the chain the payment settles on; RPC_URL names the chain
     // this signer is bound to. Nothing links the two, so a mismatch is silent — and it
     // is not harmless: the approval lands on the wrong chain, the escrow deposit
@@ -147,10 +152,7 @@ if (RPC_URL) {
         ? "✅  Source token already approved."
         : `✍️  Approved source token (tx ${result.txHash}).`,
     );
-    // Return nothing: this handler only approves as a side effect. Returning a string
-    // here would override mppx's credential creation, which we don't want.
-    return undefined;
-  });
+  };
 }
 
 function logUnavailable(reason: string): void {
@@ -205,7 +207,19 @@ function payoutFromReceipt(header: string | null): {
 async function attemptPurchase(): Promise<Response> {
   const challengeResponse = await mppx.rawFetch(resourceUrl);
   if (challengeResponse.status !== 402) return challengeResponse;
-  const credential = await mppx.createCredential(challengeResponse);
+  // Building the credential is where the method checks the challenge against the trusted
+  // gateway and the spend cap, so a challenge it refuses stops here, before any request
+  // to RPC_URL.
+  let credential = await mppx.createCredential(challengeResponse);
+  if (prepareSource) {
+    const { challenge } = Credential.deserialize(credential);
+    await prepareSource((challenge as AtumEscrowChallenge).request.source);
+    // Build it again so its quote deadline starts once the approval is confirmed rather
+    // than while waiting for it. Both credentials carry the same request id and Permit2
+    // nonce, so the first one could never be used alongside this one. The first is still a
+    // real signature: with a remote signer, expect two signing calls per attempt.
+    credential = await mppx.createCredential(challengeResponse);
+  }
   return mppx.rawFetch(resourceUrl, { headers: { Authorization: credential } });
 }
 
