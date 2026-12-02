@@ -88,6 +88,8 @@ console.log(`Trusting the corridors vouched for by ${trustedLabel}.`);
 
 // Register `atum-escrow` on the mppx client. The private key is bound to the
 // challenge's source chain automatically, so one registration pays any supported source.
+// Keep it the only method: attemptPurchase approves the source of whatever challenge the
+// credential answers, and only `atum-escrow` checks that source against the trusted gateway.
 const method = registerClient({ signer: { privateKey }, account, ...(trust ? { trust } : {}) });
 const mppx = Mppx.create({ methods: [method] });
 

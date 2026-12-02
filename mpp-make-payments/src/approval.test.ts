@@ -736,13 +736,29 @@ test(
   "an allowance below the challenge's source amount is approved to Permit2 and confirmed before the credential is presented",
   { timeout: TEST_TIMEOUT_MS },
   async () => {
-    // A nonzero allowance is not the same as enough: 100 base units against the challenge's
-    // source amount still leaves the deposit short, so the payer must treat it like no
-    // allowance at all.
-    const shortAllowance = 100n;
+    // A nonzero allowance is not the same as enough: even one base unit short of the
+    // challenge's source amount leaves the deposit short, so the payer must treat it like no
+    // allowance at all. Sitting at the boundary is what catches a payer comparing against any
+    // understated threshold, such as the fulfillment amount. The source amount is derived from
+    // the same corridor the merchant charges with, before the payer runs.
+    const corridor = corridorFor({ markupBps: 300, quoteDeadlineSeconds: 3 });
+    const sourceAmount = BigInt(
+      buildChargeChallenge(
+        corridor,
+        { network: corridor.sources[0].network, asset: corridor.sources[0].assets[0].address },
+        FULFILLMENT_AMOUNT,
+        { intentId: "boundary" },
+      ).request.source.amount,
+    );
+    const shortAllowance = sourceAmount - 1n;
     const world = await payWithRpc({ rpc: { chainId: SOURCE_CHAIN_ID, allowance: shortAllowance } });
 
     assert.ok(world.challengeAmount !== "", `the merchant must have issued a challenge:\n${world.context}`);
+    assert.equal(
+      BigInt(world.challengeAmount),
+      sourceAmount,
+      `the allowance must sit one base unit below the source amount the challenge named:\n${world.context}`,
+    );
     assert.ok(
       shortAllowance > 0n && shortAllowance < BigInt(world.challengeAmount),
       `the premise needs a nonzero allowance below the source amount (${world.challengeAmount})`,

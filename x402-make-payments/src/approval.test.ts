@@ -608,7 +608,7 @@ test(
 );
 
 test(
-  "with no allowance the payer approves Permit2 and waits for it before signing",
+  "with no allowance the payer approves Permit2 and waits for it before signing the payment it sends",
   { timeout: TEST_TIMEOUT_MS },
   async () => {
     // The receipt is held back for longer than the quote window. A payer that signs first
@@ -654,10 +654,12 @@ test(
   "an allowance below the signed cap is approved to Permit2 before the payment is presented",
   { timeout: TEST_TIMEOUT_MS },
   async () => {
-    // A nonzero allowance is not the same as enough: 100 base units against a 51500 cap still
+    // A nonzero allowance is not the same as enough: even one base unit short of the cap
     // leaves the deposit short, so the payer must treat it exactly like no allowance at all.
-    const shortAllowance = 100n;
+    // Sitting at the boundary is what catches a payer comparing against any understated
+    // threshold.
     const signedCap = 51_500n;
+    const shortAllowance = signedCap - 1n;
     assert.ok(shortAllowance > 0n && shortAllowance < signedCap, "the premise needs a nonzero allowance below the cap");
     await withHarness(
       { challenge: buildChallenge({ amount: signedCap.toString() }), rpc: { allowance: shortAllowance } },
