@@ -78,8 +78,9 @@ const trustedLabel = !gatewayUrl
     : "(GATEWAY_URL is not a valid URL)";
 console.log(`Trusting the corridors vouched for by ${trustedLabel}.`);
 
-// One scheme instance serves every EVM source chain. The approval step below calls this same
-// instance to vet a 402, so the check it runs is the one that signs the real payment.
+// One scheme instance serves every EVM source chain, and the approval step below vets each
+// 402 with this same instance. Keep it the only atum-escrow registration: a second one
+// with different settings could sign a payment this instance's check did not judge.
 const scheme = new AtumEscrowClientScheme({ signer: wallet, ...(trust ? { trust } : {}) });
 const client = new x402Client();
 client.register("eip155:*", scheme);
@@ -112,12 +113,12 @@ async function assertSignerOnNetwork(provider: ethers.Provider, caip2: string): 
   }
 }
 
-// Optional: when RPC_URL is set, approve the source token (Permit2) before signing so the
-// escrow deposit does not revert at settlement. The token, chain, and exact amount come
-// from the 402, and this handler is awaited before the payment is built. `ensureSourceApproval`
-// reads the current allowance and only sends a transaction if it falls short, so it is a
-// no-op once approved. Leave RPC_URL unset against the stub merchant — there is no real
-// chain to approve on.
+// Optional: when RPC_URL is set, approve the source token (Permit2) before the payment that
+// is sent is signed, so the escrow deposit does not revert at settlement. The token, the
+// chain, and the amount the allowance must cover come from the 402, and this handler is
+// awaited before that payment is built. `ensureSourceApproval` reads the current allowance
+// and only sends a transaction if it falls short, so it is a no-op once approved. Leave
+// RPC_URL unset against the stub merchant — there is no real chain to approve on.
 //
 // The handler first has the scheme build the payment and throws that copy away. Building
 // it is where the scheme checks the 402 against the trust source and the spend cap, so a

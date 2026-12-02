@@ -56,6 +56,7 @@ const ERC20 = new ethers.Interface([
   "function approve(address spender, uint256 amount) returns (bool)",
 ]);
 const ALLOWANCE_SELECTOR = ERC20.getFunction("allowance")!.selector;
+const APPROVE_SELECTOR = ERC20.getFunction("approve")!.selector;
 
 function tsxBin(dir: string): string {
   return path.join(dir, "node_modules", ".bin", "tsx");
@@ -326,7 +327,7 @@ function rpcServer(behaviour: RpcBehaviour, log: EventLog): http.Server {
       .filter((tx) => sameAddress(tx.from ?? undefined, account));
 
   const recordMined = (tx: ethers.Transaction): void => {
-    if (!sameAddress(tx.to ?? undefined, SOURCE_ASSET) || !tx.data.startsWith(ERC20.getFunction("approve")!.selector)) return;
+    if (!sameAddress(tx.to ?? undefined, SOURCE_ASSET) || !tx.data.startsWith(APPROVE_SELECTOR)) return;
     const [spender, amount] = ERC20.decodeFunctionData("approve", tx.data);
     if (sameAddress(spender as string, PERMIT2)) approvedAllowance = amount as bigint;
   };
@@ -388,12 +389,18 @@ function rpcServer(behaviour: RpcBehaviour, log: EventLog): http.Server {
           },
         };
       case "eth_call": {
-        const data = (params[0] as { data?: string; input?: string } | undefined)?.data ??
-          (params[0] as { input?: string } | undefined)?.input ?? "";
+        const call = params[0] as { to?: string; data?: string; input?: string } | undefined;
+        const data = call?.data ?? call?.input ?? "";
         if (data.startsWith(ALLOWANCE_SELECTOR)) {
           return {
             result: ethers.AbiCoder.defaultAbiCoder().encode(["uint256"], [approvedAllowance ?? behaviour.allowance]),
           };
+        }
+        // The corridor token is USDC, which lets a nonzero allowance be overwritten in one
+        // approve. Answering the simulated approve with success models that token; a revert
+        // here would model one that requires a reset to zero first, and add a second send.
+        if (sameAddress(call?.to, SOURCE_ASSET) && data.startsWith(APPROVE_SELECTOR)) {
+          return { result: ethers.AbiCoder.defaultAbiCoder().encode(["bool"], [true]) };
         }
         return { error: { code: -32000, message: "execution reverted" } };
       }
@@ -722,6 +729,50 @@ test(
         `credential #${index} quote_deadline ${quoteDeadline} must be later than the confirmation at ${new Date(receipt.at).toISOString()}:\n${world.context}`,
       );
     }
+  },
+);
+
+test(
+  "an allowance below the challenge's source amount is approved to Permit2 and confirmed before the credential is presented",
+  { timeout: TEST_TIMEOUT_MS },
+  async () => {
+    // A nonzero allowance is not the same as enough: 100 base units against the challenge's
+    // source amount still leaves the deposit short, so the payer must treat it like no
+    // allowance at all.
+    const shortAllowance = 100n;
+    const world = await payWithRpc({ rpc: { chainId: SOURCE_CHAIN_ID, allowance: shortAllowance } });
+
+    assert.ok(world.challengeAmount !== "", `the merchant must have issued a challenge:\n${world.context}`);
+    assert.ok(
+      shortAllowance > 0n && shortAllowance < BigInt(world.challengeAmount),
+      `the premise needs a nonzero allowance below the source amount (${world.challengeAmount})`,
+    );
+
+    assertPaid(world);
+
+    const sends = world.log.rpc("eth_sendRawTransaction");
+    assert.equal(sends.length, 1, `expected exactly one transaction:\n${world.context}`);
+    const tx = ethers.Transaction.from(String(sends[0].params[0]));
+    assert.ok(sameAddress(tx.from ?? undefined, world.account), `the approval must come from PRIVATE_KEY's account:\n${world.context}`);
+    assert.ok(sameAddress(tx.to ?? undefined, SOURCE_ASSET), `the approval must be sent to the source token:\n${world.context}`);
+    assert.equal(tx.chainId, SOURCE_CHAIN_ID, `the approval must be signed for the source chain:\n${world.context}`);
+    const [spender, amount] = ERC20.decodeFunctionData("approve", tx.data);
+    assert.ok(sameAddress(spender as string, PERMIT2), `the approval must name Permit2 as spender:\n${world.context}`);
+    assert.ok(
+      (amount as bigint) >= BigInt(world.challengeAmount),
+      `the approval (${amount}) must cover the challenge's source amount (${world.challengeAmount}):\n${world.context}`,
+    );
+
+    const [receipt] = world.log.receiptsServed();
+    assert.ok(receipt, `the approval's receipt must have been served:\n${world.context}`);
+    assert.equal(receipt.hash, ethers.keccak256(String(sends[0].params[0])), `the receipt must be the approval's:\n${world.context}`);
+
+    const [firstCredential] = world.log.credentialRequests();
+    assert.ok(firstCredential, `the merchant must receive a credential:\n${world.context}`);
+    assert.ok(
+      firstCredential.seq > receipt.seq,
+      `the credential must be presented after the approval is confirmed:\n${world.context}`,
+    );
   },
 );
 

@@ -282,6 +282,17 @@ function startStubRpc(events: StubEvent[], options: RpcOptions): Promise<StubRpc
   const word = (n: bigint): string => `0x${n.toString(16).padStart(64, "0")}`;
   const blockHash = (n: number): string => keccak256(`0x${n.toString(16).padStart(64, "0")}`);
 
+  // Once the approval's receipt has been served it counts as mined, and the allowance reads as
+  // the amount it approved to Permit2 on the source token, as a real chain would. Answering a
+  // blanket maximum instead would hide a payer that approves too little.
+  const minedAllowance = (): bigint | undefined => {
+    if (receiptServedAt === undefined || tx === undefined) return undefined;
+    if (getAddress(String(tx.to)) !== getAddress(SOURCE_ASSET)) return undefined;
+    if (!tx.data.startsWith(ERC20.getFunction("approve")!.selector)) return undefined;
+    const [spender, amount] = ERC20.decodeFunctionData("approve", tx.data);
+    return getAddress(String(spender)) === getAddress(PERMIT2) ? BigInt(amount) : undefined;
+  };
+
   const receiptReady = (): boolean =>
     broadcastAt !== undefined && Date.now() - broadcastAt >= (options.receiptDelayMs ?? 0);
 
@@ -361,7 +372,7 @@ function startStubRpc(events: StubEvent[], options: RpcOptions): Promise<StubRpc
       case "eth_call": {
         const data = String((params[0] as { data?: string; input?: string })?.data ?? (params[0] as { input?: string })?.input ?? "");
         if (data.startsWith(ERC20.getFunction("allowance")!.selector)) {
-          return { result: word(receiptServedAt !== undefined ? MAX_UINT256 : options.allowance) };
+          return { result: word(minedAllowance() ?? options.allowance) };
         }
         if (data.startsWith(ERC20.getFunction("balanceOf")!.selector)) {
           return { result: word(10n ** 12n) };
@@ -634,6 +645,39 @@ test(
           Date.parse(quoteDeadline) > receiptServedAt,
           `quote_deadline ${quoteDeadline} must be later than the approval's confirmation at ${new Date(receiptServedAt).toISOString()}`,
         );
+      },
+    );
+  },
+);
+
+test(
+  "an allowance below the signed cap is approved to Permit2 before the payment is presented",
+  { timeout: TEST_TIMEOUT_MS },
+  async () => {
+    // A nonzero allowance is not the same as enough: 100 base units against a 51500 cap still
+    // leaves the deposit short, so the payer must treat it exactly like no allowance at all.
+    const shortAllowance = 100n;
+    const signedCap = 51_500n;
+    assert.ok(shortAllowance > 0n && shortAllowance < signedCap, "the premise needs a nonzero allowance below the cap");
+    await withHarness(
+      { challenge: buildChallenge({ amount: signedCap.toString() }), rpc: { allowance: shortAllowance } },
+      async ({ events, merchant, rpc, privateKey, run }) => {
+        const result = await run();
+        assert.equal(result.exitCode, 0, `client exited non-zero:\n${result.output}`);
+
+        assert.equal(rpc.sent().length, 1, `expected exactly one transaction; saw ${methods(rpc).join(", ")}`);
+        const approval = Transaction.from(rpc.sent()[0]);
+        assert.equal(approval.from, new Wallet(privateKey).address, "the approval must be signed by PRIVATE_KEY");
+        assert.equal(approval.chainId, BigInt(SOURCE_CHAIN_ID), "the approval must target the 402's chain");
+        assert.equal(getAddress(String(approval.to)), getAddress(SOURCE_ASSET), "the approval must go to the source token");
+        const [spender, amount] = ERC20.decodeFunctionData("approve", approval.data);
+        assert.equal(getAddress(String(spender)), getAddress(PERMIT2), "the approval must name Permit2 as spender");
+        assert.ok(BigInt(amount) >= signedCap, `the approval must cover the signed cap, got ${amount}`);
+
+        assert.ok(rpc.receiptServedAt() !== undefined, "the payer must have waited for the approval's receipt");
+        assert.equal(merchant.paid().length, 1, `expected exactly one paid request:\n${result.output}`);
+        const receiptIndex = events.findIndex((e) => e.kind === "receipt-served");
+        assert.ok(receiptIndex >= 0 && receiptIndex < paidIndex(events), "the approval must confirm before the payment is presented");
       },
     );
   },
