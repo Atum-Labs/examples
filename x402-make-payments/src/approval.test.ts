@@ -40,7 +40,6 @@ const RUN_TIMEOUT_MS = 45_000;
 const TEST_TIMEOUT_MS = 60_000;
 
 const PERMIT2 = "0x000000000022D473030F116dDEE9F6B43aC78BA3";
-const MAX_UINT256 = (1n << 256n) - 1n;
 
 const ERC20 = new Interface([
   "function allowance(address owner, address spender) view returns (uint256)",
@@ -570,11 +569,15 @@ test(
 );
 
 test(
-  "with the allowance already in place the payer pays without sending an approval",
+  "an allowance exactly equal to the signed cap is enough: the payer pays without sending an approval",
   { timeout: TEST_TIMEOUT_MS },
   async () => {
+    // Equal is enough. An unlimited allowance would also pass a payer whose threshold is
+    // overstated by a single base unit, or that compares strictly where it should not; an
+    // allowance sitting exactly on the cap is the only fixture that tells them apart.
+    const signedCap = 51_500n;
     await withHarness(
-      { challenge: buildChallenge(), rpc: { allowance: MAX_UINT256 } },
+      { challenge: buildChallenge({ amount: signedCap.toString() }), rpc: { allowance: signedCap } },
       async ({ events, merchant, rpc, privateKey, run }) => {
         const result = await run();
         assert.equal(result.exitCode, 0, `client exited non-zero:\n${result.output}`);

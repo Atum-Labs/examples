@@ -642,10 +642,31 @@ test(
 // --- approval ordering ------------------------------------------------------------
 
 test(
-  "an allowance that already covers the payment sends nothing and is read before the credential is presented",
+  "an allowance exactly equal to the challenge's source amount sends nothing and is read before the credential is presented",
   { timeout: TEST_TIMEOUT_MS },
   async () => {
-    const world = await payWithRpc({ rpc: { chainId: SOURCE_CHAIN_ID, allowance: ethers.MaxUint256 } });
+    // Equal is enough. An unlimited allowance would also pass a payer whose threshold is
+    // overstated by a single base unit, or that compares strictly where it should not; an
+    // allowance sitting exactly on the source amount is the only fixture that tells them
+    // apart. The source amount is derived from the same corridor the merchant charges with,
+    // before the payer runs.
+    const corridor = corridorFor({ markupBps: 300, quoteDeadlineSeconds: 3 });
+    const sourceAmount = BigInt(
+      buildChargeChallenge(
+        corridor,
+        { network: corridor.sources[0].network, asset: corridor.sources[0].assets[0].address },
+        FULFILLMENT_AMOUNT,
+        { intentId: "boundary" },
+      ).request.source.amount,
+    );
+    const world = await payWithRpc({ rpc: { chainId: SOURCE_CHAIN_ID, allowance: sourceAmount } });
+
+    assert.ok(world.challengeAmount !== "", `the merchant must have issued a challenge:\n${world.context}`);
+    assert.equal(
+      BigInt(world.challengeAmount),
+      sourceAmount,
+      `the allowance must equal the source amount the challenge named:\n${world.context}`,
+    );
 
     assertPaid(world);
     assert.equal(world.log.rpc("eth_sendRawTransaction").length, 0, `nothing needed sending:\n${world.context}`);
