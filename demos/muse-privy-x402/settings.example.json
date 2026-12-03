@@ -1,0 +1,8 @@
+{
+  "GATEWAY_URL": "https://payment-gw.production-mainnet.atum.xyz",
+  "FULFILLMENT_PROXY": "0x1FaF7640110Fb09BaD288dBEf5B4f676b0eC1932",
+  "PAYER_ADDRESS": "0xYourPrivyWalletAddress",
+  "PRIVY_APP_ID": "your-privy-app-id",
+  "PRIVY_WALLET_ID": "your-privy-wallet-id",
+  "PAY_X402_RUNS": "/home/hatch/workspace/atum-pay-runs"
+}

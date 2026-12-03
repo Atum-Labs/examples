@@ -48,7 +48,7 @@ On the shipped Base ↔ Tempo corridor both protocols settle at comparable speed
 
 ```bash
 # one-time: install the client + merchant packages
-cd mpp-make-payments   && npm install
+cd jobs/mpp-make-payments   && npm install
 cd ../mpp-accept-payments && npm install
 
 # run the real settlement and assert an on-chain result
@@ -72,14 +72,14 @@ Prefer to watch it by hand instead of via the test? Run the two apps in separate
 
 ```bash
 # terminal 1 — merchant, real settlement
-cd mpp-accept-payments
+cd jobs/mpp-accept-payments
 USE_STUB_SUBMITTER=false \
   MPP_SECRET_KEY=$(openssl rand -hex 32) \
   DEST_ADDRESS=0x<Tempo receiving address> \
   npm run dev
 
 # terminal 2 — payer
-cd mpp-make-payments
+cd jobs/mpp-make-payments
 PRIVATE_KEY=0x<funded Base Sepolia key> \
   RPC_URL=https://sepolia.base.org \
   npm run pay
@@ -88,7 +88,7 @@ PRIVATE_KEY=0x<funded Base Sepolia key> \
 ### x402
 
 ```bash
-cd x402-make-payments   && npm install
+cd jobs/x402-make-payments-atum-scheme   && npm install
 cd ../x402-accept-payments && npm install
 
 RUN_REAL_E2E=1 \
@@ -140,5 +140,5 @@ These are illustrative. Other participants in the rail may carry related respons
 ## Further reading
 
 - [Root README](../README.md) — environments (stub / testnet / mainnet) and the corridor.
-- [`x402-accept-payments`](../x402-accept-payments/README.md) and [`mpp-accept-payments`](../mpp-accept-payments/README.md) — the merchant/settlement side.
+- [`x402-accept-payments`](../jobs/x402-accept-payments/README.md) and [`mpp-accept-payments`](../jobs/mpp-accept-payments/README.md) — the merchant/settlement side.
 - [Atum documentation](https://docs.atum.xyz)

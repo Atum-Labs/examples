@@ -1,0 +1,15 @@
+{
+  "mode": "ok",
+  "status": 200,
+  "headers": {
+    "connection": "keep-alive",
+    "content-length": "18",
+    "content-type": "application/json; charset=utf-8",
+    "date": "Thu, 19 Nov 2026 11:48:46 GMT",
+    "etag": "W/\"12-PPelB8UJgXbydpGg23Qswr7aVfU\"",
+    "keep-alive": "timeout=5",
+    "payment-response": "eyJzdWNjZXNzIjp0cnVlLCJ0cmFuc2FjdGlvbiI6IjB4Y2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZGNkY2RjZCIsIm5ldHdvcmsiOiJlaXAxNTU6ODQ1MyIsInBheWVyIjoiMHhkODlFM0E0NjJjRTc1MGZhOEI1NzcyNjdDQUU3NTQwOTk4NEI1ZUZGIn0=",
+    "x-powered-by": "Express"
+  },
+  "body": "{\"results\":[\"ok\"]}"
+}
