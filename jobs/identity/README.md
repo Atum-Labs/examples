@@ -29,8 +29,8 @@ A card from someone other than Atum is not covered yet. A session accepts only K
 Everything runs offline by default: no gateway, no funds, no card, no key.
 
 ```bash
-cd reference-implementations/identity/show-for-session && npm install && npm run token
-cd reference-implementations/identity/show-for-each-payment && npm install && npm run pay
+cd jobs/identity/show-for-session && npm install && npm run token
+cd jobs/identity/show-for-each-payment && npm install && npm run pay
 ```
 
 The two are built alike. Both check the card the same way, with the same code, and in both a `TAMPER` switch breaks one rule at a time, under the same names, so you can see what each check protects against:

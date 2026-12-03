@@ -13,18 +13,18 @@ import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const COPIES = [
-  "reference-implementations/mpp-make-payments/src/display.ts",
-  "reference-implementations/mpp-accept-payments/src/display.ts",
-  "reference-implementations/x402-make-payments/src/display.ts",
-  "reference-implementations/x402-accept-payments/src/display.ts",
-  "reference-implementations/pgc-make-payments/src/display.ts",
-  "reference-implementations/identity/show-for-each-payment/src/display.ts",
-  "reference-implementations/identity/show-for-session/src/display.ts",
+  "jobs/mpp-make-payments/src/display.ts",
+  "jobs/mpp-accept-payments/src/display.ts",
+  "jobs/x402-make-payments/src/display.ts",
+  "jobs/x402-accept-payments/src/display.ts",
+  "jobs/pgc-make-payments/src/display.ts",
+  "jobs/identity/show-for-each-payment/src/display.ts",
+  "jobs/identity/show-for-session/src/display.ts",
 ];
 
 // The identity examples share how a credential is issued in a stub run and how it is checked, so
 // a session and a payment judge the same credential the same way.
-const IDENTITY_APPS = ["reference-implementations/identity/show-for-session", "reference-implementations/identity/show-for-each-payment"];
+const IDENTITY_APPS = ["jobs/identity/show-for-session", "jobs/identity/show-for-each-payment"];
 const IDENTITY_SHARED = ["src/checks.ts", "src/stub-issuer.ts"];
 
 function assertIdentical(copies) {
