@@ -21,7 +21,7 @@
 //
 // Each attempt fetches a fresh 402 and signs a new credential. That is required, not
 // wasteful: `quote_deadline` and `fulfillment_deadline` are absolute timestamps fixed when
-// the challenge was built, so a credential goes stale within seconds and verify() refuses
+// the credential is signed, so a credential goes stale within seconds and verify() refuses
 // it (on Solana its on-chain replay window expires too). Re-signing is cheap with a local
 // key but a round trip to a remote signer (KMS, Turnkey), so keep the interval in that
 // ballpark rather than treating this like a lightweight status poll.

@@ -8,7 +8,7 @@ import { randomBytes } from "node:crypto";
 import { ethers } from "ethers";
 import { x402Client } from "@x402/fetch";
 import {
-  registerAtumEscrowScheme,
+  AtumEscrowClientScheme,
   ensureSourceApproval,
   atumGatewayTrust,
 } from "@atumlabs/x402-atum-escrow/client";
@@ -78,8 +78,12 @@ const trustedLabel = !gatewayUrl
     : "(GATEWAY_URL is not a valid URL)";
 console.log(`Trusting the corridors vouched for by ${trustedLabel}.`);
 
+// One scheme instance serves every EVM source chain, and the approval step below vets each
+// 402 with this same instance. Keep it the only atum-escrow registration: a second one
+// with different settings could sign a payment this instance's check did not judge.
+const scheme = new AtumEscrowClientScheme({ signer: wallet, ...(trust ? { trust } : {}) });
 const client = new x402Client();
-registerAtumEscrowScheme(client, { signer: wallet, ...(trust ? { trust } : {}) });
+client.register("eip155:*", scheme);
 
 /**
  * Refuse to approve on a different chain than the one the payment names.
@@ -109,12 +113,21 @@ async function assertSignerOnNetwork(provider: ethers.Provider, caip2: string): 
   }
 }
 
-// Optional: when RPC_URL is set, approve the source token (Permit2) before signing so the
-// escrow deposit does not revert at settlement. The token, chain, and exact amount come
-// from the 402, and this handler is awaited before the payment is built. `ensureSourceApproval`
-// reads the current allowance and only sends a transaction if it falls short, so it is a
-// no-op once approved. Leave RPC_URL unset against the stub merchant — there is no real
-// chain to approve on.
+// Optional: when RPC_URL is set, approve the source token (Permit2) before the payment that
+// is sent is signed, so the escrow deposit does not revert at settlement. The token, the
+// chain, and the amount the allowance must cover come from the 402, and this handler is
+// awaited before that payment is built. `ensureSourceApproval` reads the current allowance
+// and only sends a transaction if it falls short, so it is a no-op once approved. Leave
+// RPC_URL unset against the stub merchant — there is no real chain to approve on.
+//
+// The handler first has the scheme build the payment and throws that copy away. Building
+// it is where the scheme checks the 402 against the trust source and the spend cap, so a
+// 402 it refuses stops here, before any request to RPC_URL. The payment that is sent is
+// built after the approval, so its quote deadline starts once the approval is confirmed
+// rather than while waiting for it. Both copies carry the same request id and Permit2
+// nonce, so the discarded one could never be used alongside the real one. The discarded
+// copy is still a real signature: with a remote signer, expect two signing calls per
+// attempt, both over the same nonce.
 //
 // Worth getting right up front: a deposit that reverts on-chain is a *terminal* settlement
 // failure, and a terminal failure spends that purchase identifier for good.
@@ -123,7 +136,11 @@ if (RPC_URL) {
   const signer = new ethers.Wallet(privateKey, provider);
   const owner = await wallet.getAddress();
 
-  client.onBeforePaymentCreation(async ({ selectedRequirements }) => {
+  client.onBeforePaymentCreation(async ({ paymentRequired, selectedRequirements }) => {
+    await scheme.createPaymentPayload(paymentRequired.x402Version, selectedRequirements, {
+      extensions: paymentRequired.extensions,
+    });
+
     // The 402 names the chain the payment settles on; RPC_URL names the chain this
     // signer is bound to. Nothing links the two, so a mismatch is silent — and it is
     // not harmless: the approval lands on the wrong chain, the escrow deposit reverts

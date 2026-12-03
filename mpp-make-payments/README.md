@@ -10,8 +10,8 @@ The client handles the full payment flow automatically:
 
 1. Requests the resource — receives a `402 Payment Required` with an `atum-escrow` challenge.
 2. Reads the corridor terms from the challenge.
-3. With `RPC_URL` set (a real payment), sends a one-off `approve(Permit2)` transaction if your allowance for the source token is short — see [Going to testnet / mainnet](#going-to-testnet--mainnet).
-4. Checks the escrow, roles and amounts the challenge names against the Atum gateway it trusts, and refuses to sign the payment if they don't match — see [Who does the payer trust?](#who-does-the-payer-trust).
+3. Checks the escrow, roles and amounts the challenge names against the Atum gateway it trusts, and refuses to sign the payment if they don't match — see [Who does the payer trust?](#who-does-the-payer-trust). A refused challenge stops here, before any request to `RPC_URL`.
+4. With `RPC_URL` set (a real payment), checks that `RPC_URL` is on the challenge's chain and sends a one-off `approve(Permit2)` transaction if your allowance for the source token is short, waiting for it to confirm — see [Going to testnet / mainnet](#going-to-testnet--mainnet). Either failing stops the purchase.
 5. Signs a Permit2 authorization for the source token — signing itself costs nothing on-chain, and the escrow deposit executes only when the merchant settles.
 6. Retries the request with the signed credential.
 7. If settlement outruns the gateway's synchronous window, re-attempts the **same purchase** until it reaches a terminal outcome — see [Retries and idempotency](#retries-and-idempotency).
@@ -23,7 +23,7 @@ A merchant's challenge names the escrow contract that will hold your deposit and
 - **The trust source is yours.** It is the gateway in `GATEWAY_URL` when set, otherwise Atum's production gateways (mainnet and testnet — which is why the [testnet run](#going-to-testnet--mainnet) needs no `GATEWAY_URL`). The client asks it `GET /v1/defaults?chain_id=…`. It is your configuration and is never read from the challenge.
 - **What is compared.** The challenge's `escrow`, `reserver` and `releaser` must be the source chain's escrow, quote selector and fulfillment-verifier account, and its `fulfillmentProxy` the destination chain's fulfillment proxy.
 - **What the spend cap may be.** Both tokens must be listed by the trust source and be the same money (the same symbol, or pegged to each other, e.g. USDC and pathUSD), and the cap may exceed the amount the merchant receives by at most 500 bps (5%). `registerClient`'s `maxMarkupBps` and `pegGroups` options change those limits.
-- **On a local devnet or a staging deployment, set `GATEWAY_URL` to its gateway.** Atum's production gateways don't vouch for it, so every payment is refused with an `AtumEscrowTrustError` (for example `UNTRUSTED_ESCROW`, or `CHAIN_NOT_TRUSTED` for a chain they don't serve) and no payment is signed. With `RPC_URL` set, the one-off `approve(Permit2)` may already have been sent; it grants Permit2 an allowance but moves no funds.
+- **On a local devnet or a staging deployment, set `GATEWAY_URL` to its gateway.** Atum's production gateways don't vouch for it, so every payment is refused with an `AtumEscrowTrustError` (for example `UNTRUSTED_ESCROW`, or `CHAIN_NOT_TRUSTED` for a chain they don't serve) and no payment is signed or approved.
 
 The stub merchant answers `/v1/defaults` for its own placeholder corridor so the offline demo can pay; a real merchant never does, because a payer's trust source must never be the party being paid.
 
