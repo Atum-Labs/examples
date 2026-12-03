@@ -11,8 +11,8 @@
 //                                           unless --force (above that the demo policy refuses it too)
 //
 // Config (env): PAYER_ADDRESS; optional ARBITRUM_RPC_URL, PAY_X402_RUNS; GATEWAY_URL for status (its
-// refund scan; without it status exits 1); PRIVY_APP_ID, PRIVY_WALLET_ID, PRIVY_AUTHORIZATION for status,
-// policy and approve. Exits 1 when something needs fixing.
+// refund scan; without it status exits 1); PRIVY_APP_ID, PRIVY_WALLET_ID and PRIVY_APP_SECRET (or
+// PRIVY_AUTHORIZATION) for status, policy and approve. Exits 1 when something needs fixing.
 import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { walletAdmin } from './stack.mjs';

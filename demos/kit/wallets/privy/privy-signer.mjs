@@ -117,16 +117,19 @@ export function privySigner(opts) {
 }
 
 /**
- * The Privy settings from the env: PRIVY_APP_ID, PRIVY_WALLET_ID, PRIVY_AUTHORIZATION, and
- * PRIVY_API_URL, which gets the credential, so only https, or plain http on loopback for a fake.
+ * The Privy settings from the env: PRIVY_APP_ID, PRIVY_WALLET_ID, the credential, and PRIVY_API_URL,
+ * which gets the credential, so only https, or plain http on loopback for a fake. The credential is
+ * PRIVY_AUTHORIZATION as sent (in Muse, a surrogate), or else built from PRIVY_APP_SECRET.
  */
 export function privyEnv(env) {
-  for (const name of ['PRIVY_APP_ID', 'PRIVY_WALLET_ID', 'PRIVY_AUTHORIZATION']) {
+  for (const name of ['PRIVY_APP_ID', 'PRIVY_WALLET_ID']) {
     if (!env[name]) throw new Error(`${name} is not set`);
   }
+  if (!env.PRIVY_AUTHORIZATION && !env.PRIVY_APP_SECRET) throw new Error('PRIVY_APP_SECRET is not set');
   const apiUrl = env.PRIVY_API_URL ?? 'https://api.privy.io';
   if (!/^https:\/\//.test(apiUrl) && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/.test(apiUrl)) {
     throw new Error('PRIVY_API_URL must be https (or http on 127.0.0.1 / localhost)');
   }
-  return { apiUrl, appId: env.PRIVY_APP_ID, walletId: env.PRIVY_WALLET_ID, authorization: env.PRIVY_AUTHORIZATION };
+  const authorization = env.PRIVY_AUTHORIZATION || `Basic ${Buffer.from(`${env.PRIVY_APP_ID}:${env.PRIVY_APP_SECRET}`).toString('base64')}`;
+  return { apiUrl, appId: env.PRIVY_APP_ID, walletId: env.PRIVY_WALLET_ID, authorization };
 }

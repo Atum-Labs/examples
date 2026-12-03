@@ -273,11 +273,27 @@ test('--signer privy builds the Privy signer from the env, bound to the source c
   }
 });
 
-for (const name of ['PAYER_ADDRESS', 'PRIVY_APP_ID', 'PRIVY_WALLET_ID', 'PRIVY_AUTHORIZATION']) {
+for (const name of ['PAYER_ADDRESS', 'PRIVY_APP_ID', 'PRIVY_WALLET_ID']) {
   test(`--signer privy refuses to start without ${name}`, () => {
     assert.throws(() => loadPayer('privy', config(privyEnv('https://api.privy.io', { [name]: undefined }))), new RegExp(`: ${name} is not set$`));
   });
 }
+
+test('--signer privy refuses to start without PRIVY_AUTHORIZATION or PRIVY_APP_SECRET', () => {
+  assert.throws(() => loadPayer('privy', config(privyEnv('https://api.privy.io', { PRIVY_AUTHORIZATION: undefined }))), /: PRIVY_APP_SECRET is not set$/);
+});
+
+test('--signer privy builds the Basic credential from PRIVY_APP_SECRET when PRIVY_AUTHORIZATION is unset', async () => {
+  const privy = await fakePrivy();
+  try {
+    const payer = loadPayer('privy', config(privyEnv(privy.url, { PRIVY_AUTHORIZATION: undefined, PRIVY_APP_SECRET: 'secret-from-env' })));
+    const sm = (await preparedFor('you', {}, { payer: WALLET_ADDRESS })).sender_auth.signed_messages[0];
+    await payer.signer.forPayment({ deadlineAt: Date.now() + 10_000, maxAmount: 1_000_000n }).sign(sm);
+    assert.equal(privy.seen[0].headers.authorization, `Basic ${Buffer.from('app-from-env:secret-from-env').toString('base64')}`);
+  } finally {
+    privy.close();
+  }
+});
 
 // The credential goes to PRIVY_API_URL, so only https, or plain http on loopback for the rehearsal fake.
 test('--signer privy refuses a PRIVY_API_URL that is neither https nor loopback', () => {

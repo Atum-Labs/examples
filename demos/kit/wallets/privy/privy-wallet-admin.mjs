@@ -11,7 +11,7 @@
 //                                           unless --force (above that the demo policy refuses it too)
 //
 // Config (env): PAYER_ADDRESS; optional <source.rpcSetting>, PAY_X402_RUNS; GATEWAY_URL for status (its
-// refund scan; without it status exits 1); PRIVY_APP_ID, PRIVY_WALLET_ID, PRIVY_AUTHORIZATION for status, policy and approve. Exits 1 when something
+// refund scan; without it status exits 1); PRIVY_APP_ID, PRIVY_WALLET_ID and PRIVY_APP_SECRET (or PRIVY_AUTHORIZATION) for status, policy and approve. Exits 1 when something
 // needs fixing. Demo code: `balance` is the read the skill can run, the rest is for a laptop.
 import { randomUUID } from 'node:crypto';
 import { writeFileSync, mkdirSync } from 'node:fs';
