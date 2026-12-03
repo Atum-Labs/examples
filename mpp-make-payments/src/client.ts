@@ -203,8 +203,9 @@ function payoutFromReceipt(header: string | null): {
  * it answers with, and resubmit. `mppx.rawFetch` bypasses mppx's own automatic 402
  * handling so the re-attempt loop in ./purchase.ts drives the pacing.
  *
- * Every attempt signs a NEW credential, because the challenge's deadlines are absolute
- * timestamps. The purchase identifier is what stays fixed, and it comes from the URL.
+ * Every attempt signs a NEW credential, because its deadlines are absolute timestamps
+ * fixed when it is signed. The purchase identifier is what stays fixed, and it comes from
+ * the URL.
  */
 async function attemptPurchase(): Promise<Response> {
   const challengeResponse = await mppx.rawFetch(resourceUrl);
