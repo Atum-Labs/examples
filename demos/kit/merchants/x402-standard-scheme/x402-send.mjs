@@ -1,11 +1,11 @@
-// Everything after the authorization arrives, for an x402 merchant that doesn't use Atum. The chain and
+// Everything after the authorization arrives, for an x402 merchant on the standard scheme. The chain and
 // fetch are injected, so the unit tests, the anvil rehearsal and the mainnet run all go through this
 // one function.
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Interface } from 'ethers';
 import { createPublicClient, defineChain, http } from 'viem';
-import { authorizationProblems, buildPayment, signedTransfer } from '../../../../jobs/x402-pay-non-atum-merchants/src/authorization.ts';
-import { stockVerifier } from '../../../../jobs/x402-pay-non-atum-merchants/src/chain.ts';
+import { authorizationProblems, buildPayment, signedTransfer } from '../../../../jobs/x402-make-payments-standard-scheme/src/authorization.ts';
+import { stockVerifier } from '../../../../jobs/x402-make-payments-standard-scheme/src/chain.ts';
 import { SENDING_EVENT } from '../../runs/run-rules.mjs';
 
 // Above Sentinel's approval prompt in Muse (one held a call 59 s).

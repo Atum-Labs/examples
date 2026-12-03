@@ -1,6 +1,6 @@
-# x402-make-payments
+# x402-make-payments-atum-scheme
 
-An example x402 client that programmatically pays for an HTTP-gated resource using the [x402](https://x402.org) protocol and Atum's `atum-escrow` scheme.
+An example x402 client that programmatically pays for an HTTP-gated resource using the [x402](https://x402.org) protocol and Atum's `atum-escrow` scheme. It pays merchants that accept Atum's scheme, such as [`x402-accept-payments`](../x402-accept-payments). To pay a merchant on the standard x402 scheme (`exact`), see [`x402-make-payments-standard-scheme`](../x402-make-payments-standard-scheme).
 
 > Licensed under MIT — see the [root LICENSE](../../LICENSE). The packages, facilitator, gateway, chains, assets, and corridors shown here are the hosted testnet defaults. Atum makes no promise of support, maintenance, compatibility, or production availability.
 

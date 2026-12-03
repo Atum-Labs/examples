@@ -11,7 +11,7 @@ The parts every demo stack shares. A demo picks an agent, a wallet and a merchan
 | Folder | What it does |
 | --- | --- |
 | `atum/` | The purchase flow (`purchase.mjs`): quote, prepare, sign, submit, wait for the transfer authorization, and resume. `atum-gateway.mjs` talks to the Payment Gateway. `deposit-check.mjs` holds the checks a wallet runs on a deposit before it signs. |
-| `merchants/x402-non-atum/` | The merchant adapter for x402 merchants that don't use Atum, built on the job [`x402-pay-non-atum-merchants`](../../jobs/x402-pay-non-atum-merchants). |
+| `merchants/x402-standard-scheme/` | The merchant adapter for x402 merchants on the standard scheme (`exact`), built on the job [`x402-make-payments-standard-scheme`](../../jobs/x402-make-payments-standard-scheme). |
 | `wallets/privy/` | A Privy server wallet: the signer, the Privy policy that limits it, and the wallet admin's commands. |
 | `wallets/coinbase/` | A Coinbase CDP server account: the signer, the CDP policy that limits it, and the wallet admin's commands. Each request is signed fresh with the API key and wallet secret, so it runs from a shell or a shell agent, not from an agent whose credentials are fixed headers, such as Muse. |
 | `wallets/raw-key/` | A raw private key in a file, kept outside the app folder. |
@@ -49,7 +49,7 @@ The interfaces:
 
 ```bash
 npm ci
-npm ci --prefix ../../jobs/x402-pay-non-atum-merchants
+npm ci --prefix ../../jobs/x402-make-payments-standard-scheme
 npm test
 ```
 

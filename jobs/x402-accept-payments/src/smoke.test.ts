@@ -27,7 +27,7 @@ import { assetName, formatAmount } from "./display.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MERCHANT_DIR = path.resolve(HERE, "..");
-const CLIENT_DIR = path.resolve(HERE, "../../x402-make-payments");
+const CLIENT_DIR = path.resolve(HERE, "../../x402-make-payments-atum-scheme");
 
 // Both the merchant and client `import "dotenv/config"`, which loads the .env in
 // their working directory. Every spawned process below is pointed at a path that

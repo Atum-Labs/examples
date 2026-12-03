@@ -4,7 +4,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { UsageError } from '../kit/runs/run-record.mjs';
-import { x402Binding, x402Merchant } from '../kit/merchants/x402-non-atum/x402-merchant.mjs';
+import { x402Binding, x402Merchant } from '../kit/merchants/x402-standard-scheme/x402-merchant.mjs';
 import { privyWalletAdmin } from '../kit/wallets/privy/privy-wallet-admin.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));

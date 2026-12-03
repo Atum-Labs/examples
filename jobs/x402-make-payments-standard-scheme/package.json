@@ -1,7 +1,7 @@
 {
-  "name": "x402-pay-non-atum-merchants",
+  "name": "x402-make-payments-standard-scheme",
   "version": "0.1.0",
-  "description": "Example x402 client that pays an x402 merchant that does not use Atum by requesting a transfer authorization",
+  "description": "Example x402 client that pays an x402 merchant on the standard exact scheme by requesting a transfer authorization",
   "private": true,
   "license": "MIT",
   "type": "module",

@@ -14,10 +14,10 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const COPIES = [
   "jobs/mpp-make-payments/src/display.ts",
   "jobs/mpp-accept-payments/src/display.ts",
-  "jobs/x402-make-payments/src/display.ts",
+  "jobs/x402-make-payments-atum-scheme/src/display.ts",
   "jobs/x402-accept-payments/src/display.ts",
   "jobs/pgc-make-payments/src/display.ts",
-  "jobs/x402-pay-non-atum-merchants/src/display.ts",
+  "jobs/x402-make-payments-standard-scheme/src/display.ts",
 ];
 
 test("the six display.ts copies are identical", () => {

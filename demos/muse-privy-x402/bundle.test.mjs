@@ -16,14 +16,14 @@ const configFile = (settings) => kitConfigFile(settings, { settingsProblems, sec
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const read = (name) => readFileSync(path.join(HERE, name), 'utf8');
 
-const JOB = '../../jobs/x402-pay-non-atum-merchants/src';
+const JOB = '../../jobs/x402-make-payments-standard-scheme/src';
 const KIT = '../kit';
 
 test('the shipped modules are exactly what atum-pay.mjs imports, followed to the end, the kit and the job included', () => {
   assert.deepEqual(importClosure('atum-pay.mjs', read).sort(), [
     `${JOB}/authorization.ts`, `${JOB}/chain.ts`, `${JOB}/entry.ts`,
     `${KIT}/agent/skill-command.mjs`, `${KIT}/atum/atum-gateway.mjs`, `${KIT}/atum/deposit-check.mjs`, `${KIT}/atum/purchase.mjs`,
-    `${KIT}/merchants/x402-non-atum/x402-merchant.mjs`, `${KIT}/merchants/x402-non-atum/x402-send.mjs`, `${KIT}/runs/run-record.mjs`,
+    `${KIT}/merchants/x402-standard-scheme/x402-merchant.mjs`, `${KIT}/merchants/x402-standard-scheme/x402-send.mjs`, `${KIT}/runs/run-record.mjs`,
     `${KIT}/runs/run-rules.mjs`, `${KIT}/text.mjs`, `${KIT}/wallets/privy/privy-policy.mjs`, `${KIT}/wallets/privy/privy-signer.mjs`,
     `${KIT}/wallets/privy/privy-wallet-admin.mjs`, `${KIT}/wallets/privy/privy-wallet.mjs`, `${KIT}/wallets/wallet-state.mjs`, 'atum-pay.mjs', 'stack.mjs',
   ]);

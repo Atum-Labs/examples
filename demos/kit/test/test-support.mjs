@@ -9,7 +9,7 @@ import { PaymentGatewayClient } from '@atumlabs/payment-gateway-client';
 import path from 'node:path';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { x402Binding, x402Merchant, decode402 } from '../merchants/x402-non-atum/x402-merchant.mjs';
+import { x402Binding, x402Merchant, decode402 } from '../merchants/x402-standard-scheme/x402-merchant.mjs';
 import { privyWalletAdmin } from '../wallets/privy/privy-wallet-admin.mjs';
 
 /** The mainnet fulfillment proxy that can authorize (the demo names it through FULFILLMENT_PROXY). */

@@ -221,7 +221,7 @@ function holdMessage(validBefore: string): number {
 }
 
 async function main(): Promise<number> {
-  banner("x402 payer · non-Atum merchants", USE_STUB_GATEWAY ? "stub  ·  no funds" : "real settlement");
+  banner("x402 payer · standard scheme", USE_STUB_GATEWAY ? "stub  ·  no funds" : "real settlement");
   if (!PRIVATE_KEY) line("🔑", `No PRIVATE_KEY set — signing this stub run with a throwaway key (${wallet.address}).`);
 
   let stub: Stub | undefined;

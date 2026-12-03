@@ -1,12 +1,12 @@
-# x402-pay-non-atum-merchants
+# x402-make-payments-standard-scheme
 
-An example x402 client that uses Atum to pay an [x402](https://x402.org) merchant that **doesn't use Atum**: one that accepts ordinary `exact` payments and has never heard of Atum. The payer deposits on one chain, and the merchant is paid on another.
+An example x402 client that uses Atum to pay an [x402](https://x402.org) merchant on the **standard x402 scheme** (`exact`), the scheme most x402 merchants use. The merchant installs nothing from Atum. The payer deposits on one chain, and the merchant is paid on another.
 
 > Licensed under MIT — see the [root LICENSE](../../LICENSE). The packages, gateway, chains, assets, and corridors shown here are the hosted testnet defaults. Atum makes no promise of support, maintenance, compatibility, or production availability.
 
-## How it differs from x402-make-payments
+## Standard scheme or Atum's scheme
 
-[`x402-make-payments`](../x402-make-payments) pays a merchant that has adopted Atum's `atum-escrow` x402 scheme, such as [`x402-accept-payments`](../x402-accept-payments). This client pays a merchant that has adopted nothing. The merchant's 402, its facilitator, and its verify are all stock x402.
+[`x402-make-payments-atum-scheme`](../x402-make-payments-atum-scheme) pays a merchant that accepts Atum's x402 scheme (`atum-escrow`), such as [`x402-accept-payments`](../x402-accept-payments). This client pays a merchant on the standard scheme. The merchant's 402, its facilitator, and its verify are all stock x402.
 
 ## How it works
 
@@ -43,7 +43,7 @@ npm run pay
 A stub run needs no `.env`. It starts an in-process Atum gateway and a standard merchant on one loopback server, signs with a throwaway key, and never touches a chain:
 
 ```
-⚡  ATUM · x402 payer · non-Atum merchants · stub  ·  no funds
+⚡  ATUM · x402 payer · standard scheme · stub  ·  no funds
 🔑  No PRIVATE_KEY set — signing this stub run with a throwaway key (0x…).
 📡  Requesting resource: http://127.0.0.1:…/paid
 🧾  The merchant asks for 0.01 Base Sepolia USDC

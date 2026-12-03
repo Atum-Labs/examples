@@ -7,7 +7,7 @@
 //   gateway, proxy        the Atum gateway URL and the fulfillment proxy that can authorize
 //   sourceAsset, sourceLabel  the CAIP-19 asset the payer deposits, and how to name it on screen
 //   runsDir, resumeCommand    where run records go, and the command that continues one (as printed)
-//   merchant              a merchant adapter (merchants/x402-non-atum/x402-merchant.mjs has the shape)
+//   merchant              a merchant adapter (merchants/x402-standard-scheme/x402-merchant.mjs has the shape)
 //   wallet                { address(cfg), load(cfg) -> { address, signer } }: who pays, and the SenderSigner
 //   env                   what the wallet reads its settings from
 import path from 'node:path';

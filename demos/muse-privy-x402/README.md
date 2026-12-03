@@ -1,6 +1,6 @@
 # Muse + Privy + x402
 
-An AI agent in Muse buys a paid API result for its user, paying from the user's Privy wallet on Arbitrum. The merchant is a live x402 API on Base that doesn't use Atum.
+An AI agent in Muse buys a paid API result for its user, paying from the user's Privy wallet on Arbitrum. The merchant is a live x402 API on Base that uses the standard x402 scheme.
 
 > **This demo runs on mainnet and moves real USDC.** Each payment is capped at 0.10 USDC. Keep only a few dollars in the wallet you use. Demo code: not a supported client.
 
@@ -22,7 +22,7 @@ An AI agent in Muse buys a paid API result for its user, paying from the user's 
 
 ## How the payment works
 
-The payment is the job [`x402-pay-non-atum-merchants`](../../jobs/x402-pay-non-atum-merchants), which you can run with no funds. The agent's deposit on Arbitrum requests a transfer authorization: the settlement operator signs a transfer of its own USDC on Base to the merchant, and the agent hands that to the merchant as its x402 payment. See [Requesting a transfer authorization](https://docs.atum.xyz/get-started/concepts/authorized-fulfillment) for the reference.
+The payment is the job [`x402-make-payments-standard-scheme`](../../jobs/x402-make-payments-standard-scheme), which you can run with no funds. The agent's deposit on Arbitrum requests a transfer authorization: the settlement operator signs a transfer of its own USDC on Base to the merchant, and the agent hands that to the merchant as its x402 payment. See [Requesting a transfer authorization](https://docs.atum.xyz/get-started/concepts/authorized-fulfillment) for the reference.
 
 So this demo pays merchants that take `exact` USDC on Base and name the token's signing domain in their `402`, from USDC on Arbitrum. It refuses any other merchant before taking a deposit.
 
@@ -51,7 +51,7 @@ Install once, here and in the kit and the job the demo imports from:
 ```bash
 npm ci
 npm ci --prefix ../kit
-npm ci --prefix ../../jobs/x402-pay-non-atum-merchants
+npm ci --prefix ../../jobs/x402-make-payments-standard-scheme
 ```
 
 The installed Muse skill needs only the first: there, the kit's and the job's files sit beside the demo's and use its packages.

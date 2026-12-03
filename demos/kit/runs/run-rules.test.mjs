@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { nextStep } from './run-rules.mjs';
 import { statusOutcome, statusStep as gatewayStatusStep } from '../atum/atum-gateway.mjs';
-import { formatReceipt } from '../merchants/x402-non-atum/x402-merchant.mjs';
+import { formatReceipt } from '../merchants/x402-standard-scheme/x402-merchant.mjs';
 import { TEST_DESTINATION } from '../test/test-support.mjs';
 
 const statusStep = (status) => gatewayStatusStep(status, { merchantChain: TEST_DESTINATION.chainName });

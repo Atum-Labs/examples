@@ -1,17 +1,17 @@
-// The merchant adapter for x402 merchants that don't use Atum. The payment itself is the job
-// x402-pay-non-atum-merchants, imported from jobs/ (Node runs its TypeScript as is); a demo's bundler
+// The merchant adapter for x402 merchants on the standard scheme (exact). The payment itself is the job
+// x402-make-payments-standard-scheme, imported from jobs/ (Node runs its TypeScript as is); a demo's bundler
 // ships those files beside this one, so keep these imports relative. This file binds the job to one
 // merchant chain and token, a cap, and a pinned fulfillment proxy.
 //
 // Every merchant adapter has the shape x402Merchant returns: the purchase flow (atum/purchase.mjs)
 // calls only these, so another protocol's adapter can sit beside this one.
-import { entryProblems, selectEntry as selectPayableEntry } from '../../../../jobs/x402-pay-non-atum-merchants/src/entry.ts';
-import { MIN_DEADLINE_SECONDS, maxSourceFor, paymentParams as jobPaymentParams, preparedProblems, REQUEST_TRANSFER_AUTHORIZATION } from '../../../../jobs/x402-pay-non-atum-merchants/src/authorization.ts';
+import { entryProblems, selectEntry as selectPayableEntry } from '../../../../jobs/x402-make-payments-standard-scheme/src/entry.ts';
+import { MIN_DEADLINE_SECONDS, maxSourceFor, paymentParams as jobPaymentParams, preparedProblems, REQUEST_TRANSFER_AUTHORIZATION } from '../../../../jobs/x402-make-payments-standard-scheme/src/authorization.ts';
 import { UsageError } from '../../runs/run-record.mjs';
 import { cleanLine, cleanText, units, txLink } from '../../text.mjs';
 import { sendAuthorization, evmChain } from './x402-send.mjs';
 
-export { REQUEST_TRANSFER_AUTHORIZATION, authorizationProblems, buildPayment, signedTransfer } from '../../../../jobs/x402-pay-non-atum-merchants/src/authorization.ts';
+export { REQUEST_TRANSFER_AUTHORIZATION, authorizationProblems, buildPayment, signedTransfer } from '../../../../jobs/x402-make-payments-standard-scheme/src/authorization.ts';
 
 // Above Sentinel's approval prompt in Muse (one held a call 59 s).
 const MERCHANT_TIMEOUT_MS = 90_000;

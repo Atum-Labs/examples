@@ -88,7 +88,7 @@ PRIVATE_KEY=0x<funded Base Sepolia key> \
 ### x402
 
 ```bash
-cd jobs/x402-make-payments   && npm install
+cd jobs/x402-make-payments-atum-scheme   && npm install
 cd ../x402-accept-payments && npm install
 
 RUN_REAL_E2E=1 \

@@ -36,7 +36,7 @@ The payer also bounds what it will sign: by default it refuses a spend cap more 
 npm install
 ```
 
-The merchant itself has no Atum SDK dependency — it runs the stub flow with only public packages. That's deliberate: x402's server side is a public spec, so this merchant is hand-rolled on public packages, unlike the [`mpp-accept-payments`](../mpp-accept-payments) merchant, which builds on Atum's `mppx` method. (Driving a real payment through it uses the [`x402-make-payments`](../x402-make-payments) client — see that example and [Testing](#testing) below.)
+The merchant itself has no Atum SDK dependency — it runs the stub flow with only public packages. That's deliberate: x402's server side is a public spec, so this merchant is hand-rolled on public packages, unlike the [`mpp-accept-payments`](../mpp-accept-payments) merchant, which builds on Atum's `mppx` method. (Driving a real payment through it uses the [`x402-make-payments-atum-scheme`](../x402-make-payments-atum-scheme) client — see that example and [Testing](#testing) below.)
 
 ### 2. Configure environment
 
@@ -63,7 +63,7 @@ x402 merchant starting (stub (local, no funds))
 
 ### 4. Try a payment
 
-Drive a payment through it with the sibling [`x402-make-payments`](../x402-make-payments) client (`GATEWAY_URL=http://localhost:4020 npm run pay` after this merchant is up, so the payer's trust check asks this stub) — a `curl` can't easily produce the signed credential x402 expects. You should get a `200` with a `Report delivered` body.
+Drive a payment through it with the sibling [`x402-make-payments-atum-scheme`](../x402-make-payments-atum-scheme) client (`GATEWAY_URL=http://localhost:4020 npm run pay` after this merchant is up, so the payer's trust check asks this stub) — a `curl` can't easily produce the signed credential x402 expects. You should get a `200` with a `Report delivered` body.
 
 ## Testing
 
@@ -71,14 +71,14 @@ Drive a payment through it with the sibling [`x402-make-payments`](../x402-make-
 npm test
 ```
 
-This boots the merchant (stub mode) and drives real payments against it using the `x402-make-payments` client, then checks for a successful `200`. It also covers concurrent payments from different wallets, the same wallet paying more than once, and the server refusing to start when it's misconfigured for real settlement.
+This boots the merchant (stub mode) and drives real payments against it using the `x402-make-payments-atum-scheme` client, then checks for a successful `200`. It also covers concurrent payments from different wallets, the same wallet paying more than once, and the server refusing to start when it's misconfigured for real settlement.
 
-The test drives the `x402-make-payments` client, which depends on `@atumlabs/x402-atum-escrow`. The suite runs **locally**, not in public CI.
+The test drives the `x402-make-payments-atum-scheme` client, which depends on `@atumlabs/x402-atum-escrow`. The suite runs **locally**, not in public CI.
 
 Local (one-time):
 
 ```bash
-cd ../x402-make-payments && npm install
+cd ../x402-make-payments-atum-scheme && npm install
 cd ../x402-accept-payments && npm install
 npm test
 ```
@@ -145,7 +145,7 @@ Two things to know when changing the corridor here:
 - `FULFILLMENT_AMOUNT` is in **atomic units for a 6-decimal token** and does not rescale itself, so a destination asset with different decimals needs a new value.
 - This `.env` corridor applies to the merchant you start with `npm run dev`. To repoint the **test suite**, export the same variables instead — see [Testing](#testing).
 
-The payer funds the payment (source token + gas) — see [`x402-make-payments`](../x402-make-payments). On a successful real settlement the merchant logs the settlement transaction:
+The payer funds the payment (source token + gas) — see [`x402-make-payments-atum-scheme`](../x402-make-payments-atum-scheme). On a successful real settlement the merchant logs the settlement transaction:
 
 ```
 📡  Merchant listening on http://localhost:4020

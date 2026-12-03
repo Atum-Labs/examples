@@ -9,7 +9,7 @@ import path from 'node:path';
 import { Interface, Wallet, keccak256, toUtf8Bytes } from 'ethers';
 import { skillCommand } from '../agent/skill-command.mjs';
 import { rawKeyWallet } from '../wallets/raw-key/raw-key-wallet.mjs';
-import { rpc } from '../merchants/x402-non-atum/x402-send.mjs';
+import { rpc } from '../merchants/x402-standard-scheme/x402-send.mjs';
 import { units } from '../text.mjs';
 import { stubWorld, captured, testPurchaseConfig, FULFILLMENT_PROXY_0X1FAF, TEST_SOURCE } from './test-support.mjs';
 

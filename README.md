@@ -2,7 +2,7 @@
 
 Code for accepting and making payments with Atum, in two folders. Licensed under MIT — see [License](#license).
 
-- **[`jobs/`](jobs)** — one app per job you need done: accept a payment, make one, or pay a merchant that doesn't use Atum. Each job covers one protocol from one side. Each starts in stub mode with no funds, runs in CI on every change, and is wired to the testnet corridor we harden. Copy the parts you need into your own integration. The rest of this README covers these apps.
+- **[`jobs/`](jobs)** — one app per job you need done: accept a payment, or make one, either to a merchant that accepts Atum's x402 scheme or to any merchant on the standard x402 scheme. Each job covers one protocol from one side. Each starts in stub mode with no funds, runs in CI on every change, and is wired to the testnet corridor we harden. Copy the parts you need into your own integration. The rest of this README covers these apps.
 - **[`demos/`](demos)** — one scenario end to end, with named agents, wallets, and merchants outside Atum. A demo shows what you can build. It is not run in CI, and it can need accounts with other services and real funds. Each demo's README says what it needs.
 
 Each folder in `jobs/` is named for the job it does, such as `x402-accept-payments`. For how a payment works, the jobs are the source of truth. The demos build on them.
@@ -86,11 +86,11 @@ npm run dev
 3. **Terminal 2** — x402 payer. No `.env` needed for a stub run; `GATEWAY_URL` points the payer's trust check at the stub merchant, which stands in for Atum's gateway:
 
 ```bash
-cd jobs/x402-make-payments
+cd jobs/x402-make-payments-atum-scheme
 GATEWAY_URL=http://localhost:4020 npm run pay
 ```
 
-You should see a generated payer address, then `Status: 200` and `Report delivered`. MPP is the same pair on port **4030**: `mpp-accept-payments` + `mpp-make-payments`, with `GATEWAY_URL=http://localhost:4030` on the payer. PGC is a single app with no merchant — `cd jobs/pgc-make-payments && npm run pay` runs prepare → sign → submit against an in-process stub. To pay a merchant that doesn't use Atum at all, `cd jobs/x402-pay-non-atum-merchants && npm run pay` requests a transfer authorization and pays a stock x402 merchant with it, all in-process.
+You should see a generated payer address, then `Status: 200` and `Report delivered`. MPP is the same pair on port **4030**: `mpp-accept-payments` + `mpp-make-payments`, with `GATEWAY_URL=http://localhost:4030` on the payer. PGC is a single app with no merchant — `cd jobs/pgc-make-payments && npm run pay` runs prepare → sign → submit against an in-process stub. To pay a merchant on the standard x402 scheme, `cd jobs/x402-make-payments-standard-scheme && npm run pay` requests a transfer authorization and pays a stock x402 merchant with it, all in-process.
 
 Set `PRIVATE_KEY` in `.env` (copied from `.env.example`) when you move to real settlement — see [Environments](#environments).
 

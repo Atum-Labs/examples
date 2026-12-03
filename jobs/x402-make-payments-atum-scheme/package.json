@@ -1,5 +1,5 @@
 {
-  "name": "x402-make-payments",
+  "name": "x402-make-payments-atum-scheme",
   "version": "0.1.0",
   "description": "Example x402 client that programmatically pays for a resource using the atum-escrow scheme",
   "private": true,
