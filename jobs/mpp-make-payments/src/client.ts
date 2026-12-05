@@ -6,14 +6,10 @@
 import "dotenv/config";
 import { randomBytes } from "node:crypto";
 import { ethers } from "ethers";
-import { Credential, Receipt } from "mppx";
+import { Receipt } from "mppx";
 import { Mppx } from "mppx/client";
-import {
-  registerClient,
-  ensureSourceApproval,
-  atumGatewayTrust,
-  type AtumEscrowChallenge,
-} from "@atumlabs/mppx-atum-escrow/client";
+import { registerClient, ensureSourceApproval, atumGatewayTrust } from "@atumlabs/mppx-atum-escrow/client";
+import { type ChallengeSource, purchaseAttempt, resourceUrlFor } from "./attempt.js";
 import { describeError, payPurchase } from "./purchase.js";
 import { banner, detail, line, logArrival, settledAfter } from "./display.js";
 
@@ -53,10 +49,7 @@ const privateKey = PRIVATE_KEY || ethers.Wallet.createRandom().privateKey;
 // the same payment, and later runs would be served without paying.
 const purchaseId = PURCHASE_ID || `order_${randomBytes(10).toString("hex")}`;
 
-// The purchase is part of the resource, the way an invoice or job id already is in most
-// merchant APIs (/invoices/4711/pdf). That is how the merchant knows which purchase to
-// name in the challenge, before any payment exists.
-const resourceUrl = `${MERCHANT_URL.replace(/\/$/, "")}/${encodeURIComponent(purchaseId)}`;
+const resourceUrl = resourceUrlFor(MERCHANT_URL, purchaseId);
 
 // The source-chain account is derived from the key. The server rejects a credential
 // whose deposit signature does not recover to this account, so the two must match.
@@ -126,10 +119,9 @@ async function assertSignerOnNetwork(provider: ethers.Provider, caip2: string): 
 // allowance must cover come from the 402 challenge. Leave RPC_URL unset against the
 // default stub merchant — there is no real chain to approve on.
 //
-// This runs from attemptPurchase below rather than from an mppx event handler: mppx
-// discards errors thrown by its handlers, so a handler could not stop a purchase on a
+// This runs from the purchase attempt (./attempt.ts) rather than from an mppx event handler:
+// mppx discards errors thrown by its handlers, so a handler could not stop a purchase on a
 // chain mismatch or a failed approval.
-type ChallengeSource = AtumEscrowChallenge["request"]["source"];
 let prepareSource: ((source: ChallengeSource) => Promise<void>) | undefined;
 if (RPC_URL) {
   const provider = new ethers.JsonRpcProvider(RPC_URL);
@@ -198,33 +190,7 @@ function payoutFromReceipt(header: string | null): {
   }
 }
 
-/**
- * One attempt at the purchase: ask for the resource, sign a credential for the challenge
- * it answers with, and resubmit. `mppx.rawFetch` bypasses mppx's own automatic 402
- * handling so the re-attempt loop in ./purchase.ts drives the pacing.
- *
- * Every attempt signs a NEW credential, because its deadlines are absolute timestamps
- * fixed when it is signed. The purchase identifier is what stays fixed, and it comes from
- * the URL.
- */
-async function attemptPurchase(): Promise<Response> {
-  const challengeResponse = await mppx.rawFetch(resourceUrl);
-  if (challengeResponse.status !== 402) return challengeResponse;
-  // Building the credential is where the method checks the challenge against the trusted
-  // gateway and the spend cap, so a challenge it refuses stops here, before any request
-  // to RPC_URL.
-  let credential = await mppx.createCredential(challengeResponse);
-  if (prepareSource) {
-    const { challenge } = Credential.deserialize(credential);
-    await prepareSource((challenge as AtumEscrowChallenge).request.source);
-    // Build it again so its quote deadline starts once the approval is confirmed rather
-    // than while waiting for it. Both credentials carry the same request id and Permit2
-    // nonce, so the first one could never be used alongside this one. The first is still a
-    // real signature: with a remote signer, expect two signing calls per attempt.
-    credential = await mppx.createCredential(challengeResponse);
-  }
-  return mppx.rawFetch(resourceUrl, { headers: { Authorization: credential } });
-}
+const attemptPurchase = purchaseAttempt(mppx, resourceUrl, prepareSource);
 
 line("🎯", `Purchase ${purchaseId}`);
 line("📡", `Requesting resource: ${resourceUrl}`);

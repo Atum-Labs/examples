@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: MIT
  */
 
-import { logArrival, settledAfter } from "./display.js";
+import { logArrival, settledAfter } from "./display.ts";
 
 // Re-attempting a purchase until it reaches a terminal outcome.
 //
