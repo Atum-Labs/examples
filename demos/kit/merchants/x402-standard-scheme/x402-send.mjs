@@ -23,7 +23,9 @@ export function classifyRetry({ status, headers }) {
   if (paymentResponse) {
     const settle = decodeHeader(paymentResponse);
     if (settle.success) return { kind: 'paid', transaction: settle.transaction };
-    return { kind: 'unclear', reason: `settle failed: ${settle.errorReason}` };
+    // A viem error ends with a one-line cause, such as "Details: out of gas: gas required exceeds: 27916".
+    const details = typeof settle.errorMessage === 'string' ? settle.errorMessage.match(/^Details: (.+)$/m)?.[1] : undefined;
+    return { kind: 'unclear', reason: `settle failed: ${settle.errorReason}${details ? ` (${details})` : ''}`, settle: { errorReason: settle.errorReason, details } };
   }
   const required = headers['payment-required'];
   const error = required ? decodeHeader(required).error : undefined;

@@ -347,6 +347,23 @@ async function privyPayStub() {
   return { url: `http://127.0.0.1:${server.address().port}`, seen, close: () => server.close() };
 }
 
+test('pay asks for the quote window the config names, and binds the sign to it', async () => {
+  const stub = await privyPayStub();
+  const { runsDir } = tempCfg();
+  Object.assign(process.env, privyEnv(`${stub.url}/privy`, { GATEWAY_URL: stub.url, FULFILLMENT_PROXY: FULFILLMENT_PROXY_0X1FAF, BASE_RPC_URLS: `${stub.url}/base-rpc`, PAY_X402_RUNS: runsDir }));
+  try {
+    const before = Date.now();
+    const { runDir } = await pay(`${stub.url}/merchant`, { signerKind: 'privy' }, { ...config(), quoteWindowSeconds: 45 });
+    const prepared = JSON.parse(readFileSync(path.join(runDir, 'prepared.json'), 'utf8'));
+    const window = (Date.parse(prepared.quote_deadline) - before) / 1000;
+    assert.ok(window > 44 && window < 47, `quote window ${window}s`);
+    assert.equal(stub.seen.privy[0].headers['privy-request-expiry'], String(Date.parse(prepared.quote_deadline) - SUBMIT_MARGIN_MS));
+  } finally {
+    for (const name of ['PAYER_ADDRESS', 'PRIVY_APP_ID', 'PRIVY_WALLET_ID', 'PRIVY_AUTHORIZATION', 'PRIVY_API_URL']) delete process.env[name];
+    stub.close();
+  }
+});
+
 // The criterion "a sign that outlasts the quote window submits nothing": pay() binds the Privy signer to
 // the quote deadline less the submit margin, which Privy gets as privy-request-expiry.
 test('pay --signer privy binds the sign to the quote deadline less the submit margin, and submits nothing when Privy says it expired', async () => {

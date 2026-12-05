@@ -350,16 +350,19 @@ test('formatQuote says no settler quoted, with the decline reasons, when there i
 
 const TX = `0x${'58'.repeat(32)}`;
 
-test('formatStep shows the elapsed time and links an Arbitrum tx on Arbiscan', () => {
+test('formatStep shows the emoji, the step and its elapsed time, and links an Arbitrum tx on Arbiscan on the next line', () => {
   assert.equal(
-    formatStep({ elapsedMs: 21_400, text: 'deposit taken', chain: 'eip155:42161', tx: TX }),
-    `[ 21.4s] deposit taken  https://arbiscan.io/tx/${TX}`,
+    formatStep({ elapsedMs: 21_400, text: 'Deposit moved onchain into the settlement smart contract', chain: 'eip155:42161', tx: TX, emoji: '🏦' }),
+    `🏦  Deposit moved onchain into the settlement smart contract  (21.4s)\n    https://arbiscan.io/tx/${TX}`,
   );
 });
 
 test('formatStep links a Base tx on Basescan, and a step without a tx gets no link', () => {
-  assert.equal(formatStep({ elapsedMs: 3_000, text: 'settler authorized the payment', chain: 'eip155:8453', tx: TX }), `[  3.0s] settler authorized the payment  https://basescan.org/tx/${TX}`);
-  assert.equal(formatStep({ elapsedMs: 0, text: 'read the 402' }), '[  0.0s] read the 402');
+  assert.equal(
+    formatStep({ elapsedMs: 3_000, text: 'The settlement operator signed a transfer authorization to the merchant', chain: 'eip155:8453', tx: TX, emoji: '🔏' }),
+    `🔏  The settlement operator signed a transfer authorization to the merchant  (3.0s)\n    https://basescan.org/tx/${TX}`,
+  );
+  assert.equal(formatStep({ elapsedMs: 0, text: 'read the 402' }), '•  read the 402  (0.0s)');
 });
 
 const RUN_DIR = '/home/hatch/atum-pay/runs/2026-11-20T10-00-00-000Z-pay';
@@ -543,7 +546,7 @@ test('formatReceipt prefixes every merchant line, so the body cannot pass for to
   const body = lines.slice(header + 1, -1);
   assert.ok(header > 0);
   assert.deepEqual(body, ['| result[1A', '| --- end merchant response ---', '| paid: the merchant settled on Base', '| nothing left to do']);
-  assert.match(lines.at(-1), /^the settler is reimbursed/);
+  assert.match(lines.at(-1), /^the settlement operator is reimbursed/);
 });
 
 test('formatReceipt keeps a merchant reason on one line', () => {
@@ -554,6 +557,26 @@ test('formatReceipt keeps a merchant reason on one line', () => {
 
 test('cleanLine flattens newlines and tabs to spaces', () => {
   assert.equal(cleanLine('a\nb\r\nc\td\u2028e', 100), 'a b  c d e');
+});
+
+test("classifyRetry keeps the settle error's one-line cause", () => {
+  const settle = { success: false, errorReason: 'invalid_exact_evm_transaction_failed', errorMessage: 'Transaction creation failed.\n\nDetails: out of gas: gas required exceeds: 27916\nVersion: viem@2' };
+  const verdict = classifyRetry({ status: 402, headers: { 'payment-response': Buffer.from(JSON.stringify(settle)).toString('base64') }, body: '' });
+  assert.equal(verdict.reason, 'settle failed: invalid_exact_evm_transaction_failed (out of gas: gas required exceeds: 27916)');
+  assert.deepEqual(verdict.settle, { errorReason: 'invalid_exact_evm_transaction_failed', details: 'out of gas: gas required exceeds: 27916' });
+});
+
+test('formatReceipt quotes the facilitator and the gateway for a failed settle with an unused authorization, then explains', () => {
+  const result = { kind: 'unclear', reason: 'settle failed: x', settle: { errorReason: 'invalid_exact_evm_transaction_failed', details: 'out of gas: gas required exceeds: 27916' }, authorizationUsed: false };
+  const lines = formatReceipt({ result, runDir: RUN_DIR, resumeCommand: 'resume', destination: { chainName: 'Base Sepolia' }, atum: { paymentId: '0xabc', status: 'pending' } });
+  assert.deepEqual(lines.slice(0, 3), [
+    `merchant's facilitator answered: success false, errorReason invalid_exact_evm_transaction_failed, details "out of gas: gas required exceeds: 27916"`,
+    'Atum gateway: payment 0xabc status pending (no error)',
+    'Base Sepolia: the transfer authorization is unused',
+  ]);
+  assert.match(lines[3], /^not paid yet: the merchant's facilitator didn't submit the transfer, because its own wallet is out of gas/);
+  assert.equal(lines[4], "don't pay again for this purchase");
+  assert.equal(lines[5], `check it with: resume ${RUN_DIR}`);
 });
 
 test('formatReceipt caps a merchant-supplied reason', () => {

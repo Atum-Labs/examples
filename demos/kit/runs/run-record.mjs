@@ -126,8 +126,8 @@ export function openRun(dir) {
     lastBeatMs() {
       return existsSync(file('heartbeat')) ? statSync(file('heartbeat')).mtimeMs : undefined;
     },
-    step(text, chain, tx) {
-      console.log(formatStep({ elapsedMs: Date.now() - started, text, chain, tx }));
+    step(text, chain, tx, emoji) {
+      console.log(formatStep({ elapsedMs: Date.now() - started, text, chain, tx, emoji }));
     },
   };
 }

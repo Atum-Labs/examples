@@ -6,6 +6,12 @@ const EXPLORERS = {
   'eip155:421614': 'https://sepolia.arbiscan.io',
   'eip155:8453': 'https://basescan.org',
   'eip155:84532': 'https://sepolia.basescan.org',
+  'eip155:5042002': 'https://explorer.testnet.arc.io',
+  'eip155:11155111': 'https://sepolia.etherscan.io',
+  'eip155:11155420': 'https://optimism-sepolia.blockscout.com',
+  'eip155:43113': 'https://testnet.snowtrace.io',
+  'eip155:80002': 'https://amoy.polygonscan.com',
+  'eip155:11142220': 'https://celo-sepolia.blockscout.com',
 };
 
 /** The explorer link of transaction `tx` on `chain` (a CAIP-2 id), or undefined for a chain without one here. */
@@ -25,11 +31,14 @@ export function units(atomic, decimals) {
   return `${value / scale}.${(value % scale).toString().padStart(decimals, '0')}`;
 }
 
-/** One progress line for the screen: elapsed time, what happened, and an explorer link when there is a tx. */
-export function formatStep({ elapsedMs, text, chain, tx }) {
-  const seconds = (elapsedMs / 1000).toFixed(1).padStart(5);
-  const link = tx && txLink(chain, tx) ? `  ${txLink(chain, tx)}` : '';
-  return `[${seconds}s] ${text}${link}`;
+/**
+ * One progress step for the screen, in the examples' terminal style: an emoji, what happened and the elapsed
+ * time, then the explorer link indented on its own line when there is a tx.
+ */
+export function formatStep({ elapsedMs, text, chain, tx, emoji = '•' }) {
+  const seconds = (elapsedMs / 1000).toFixed(1);
+  const link = tx && txLink(chain, tx) ? `\n    ${txLink(chain, tx)}` : '';
+  return `${emoji}  ${text}  (${seconds}s)${link}`;
 }
 
 /**

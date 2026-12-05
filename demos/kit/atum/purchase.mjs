@@ -37,6 +37,7 @@ export async function pay(url, { preview, dryRun, hold, newPurchase, anyUrl = fa
 
 async function payRun(run, { url, cfg, client, preview, dryRun, hold }) {
   const { merchant, wallet } = cfg;
+  console.log(`⚡  ATUM · ${merchant.title ?? merchant.protocol}${preview ? ' · preview' : dryRun ? ' · dry run' : ''}`);
   console.log(`run: ${run.dir}`);
   if (!preview && !dryRun) console.log(`if this gets cut off, continue with: ${cfg.resumeCommand} ${run.dir}  (never pay again)`);
 
@@ -48,12 +49,14 @@ async function payRun(run, { url, cfg, client, preview, dryRun, hold }) {
     console.log(cleanLine(selection.refused, 500));
     return 1;
   }
-  run.step(selection.asks);
+  run.step(selection.asks, undefined, undefined, '🧾');
 
   // The preview only needs who would pay; signing waits for the real payment.
   const payer = preview ? { address: wallet.address(cfg) } : wallet.load(cfg);
   const requestId = newRequestId();
   const params = merchant.params(selection, { payer: payer.address, requestId, proxy: cfg.proxy, sourceAsset: cfg.sourceAsset });
+  // A wallet that waits for a person to approve needs a longer quote window: the deposit must be signed before it ends.
+  if (cfg.quoteWindowSeconds) params.quoteDeadlineSeconds = cfg.quoteWindowSeconds;
 
   if (preview) return previewQuote(client, params, cfg, run);
 
@@ -63,7 +66,7 @@ async function payRun(run, { url, cfg, client, preview, dryRun, hold }) {
   const presign = merchant.preSignCheck(prepared, selection, { proxy: cfg.proxy });
   if (presign.length) throw new Error(`refusing to sign: ${presign.join('; ')}`);
   if (dryRun) {
-    run.step('prepared and checked the payment; dry run, nothing signed');
+    run.step('Prepared and checked the payment; dry run, nothing signed', undefined, undefined, '🧪');
     return 0;
   }
 
@@ -81,7 +84,7 @@ async function payRun(run, { url, cfg, client, preview, dryRun, hold }) {
     console.log(`${refusal}: nothing was submitted or deposited; start a new purchase if you still want to buy`);
     return 1;
   }
-  run.step(`signed the deposit as ${payer.address}`);
+  run.step(`Deposit signed by ${payer.address}`, undefined, undefined, '✍️');
   const paymentId = await submit(client, signed, requestId, run, cfg.resumeCommand);
   if (!paymentId) return 3;
   return finish(client, run, { url, merchant, selection, paymentId, hold, resumeCommand: cfg.resumeCommand });
@@ -121,7 +124,7 @@ async function finish(client, run, { url, merchant, selection, paymentId, hold, 
     const deposit = depositOf(s);
     if (deposit && !depositShown) {
       depositShown = true;
-      run.step('deposit taken', deposit.chain, deposit.tx);
+      run.step('Deposit moved onchain into the settlement smart contract', deposit.chain, deposit.tx, '🏦');
     }
   });
   run.save('status-at-authorization.json', status ?? {});
@@ -133,13 +136,17 @@ async function finish(client, run, { url, merchant, selection, paymentId, hold, 
   }
   const fa = status.fulfillment_authorization;
   const at = merchant.authorizedAt(fa);
-  run.step('settler authorized the payment', at.chain, at.tx);
-  run.step(hold ? 'holding the authorization (--hold)' : 'paying the merchant');
+  run.step('The settlement operator signed a transfer authorization to the merchant', at.chain, at.tx, '🔏');
+  if (hold) run.step('Holding the transfer authorization (--hold)', undefined, undefined, '✋');
+  else run.step('Sending the transfer authorization to the merchant as the x402 payment', undefined, undefined, '📨');
   const deadlineSeconds = Math.floor(Date.parse(run.read('prepared.json').fulfillment_deadline) / 1000);
   const result = await merchant.pay({ fa, selection, url, hold, marginSeconds: SEND_MARGIN_SECONDS, deadlineSeconds, run });
   run.event('result', result);
   const answer = run.has('retry-answer.json') ? run.read('retry-answer.json') : undefined;
-  for (const line of merchant.receipt({ result, answer, runDir: run.dir, sentBefore: wasSent, resumeCommand })) console.log(line);
+  // The gateway's status now, for the receipt to quote; the one read at authorization if that fails.
+  const now = await client.payments.getPaymentStatus({ paymentId }).catch(() => status);
+  const atum = { paymentId, status: now?.status };
+  for (const line of merchant.receipt({ result, answer, runDir: run.dir, sentBefore: wasSent, resumeCommand, atum })) console.log(line);
   return result.kind === 'paid' || result.authorizationUsed === true ? 0 : 3;
 }
 

@@ -76,7 +76,7 @@ const REASON_CHARS = 200;
  * reads the chain before it sends anything. Every line of the merchant's response is prefixed, so
  * none of it can pass for one of the tool's own lines, which always come last.
  */
-export function formatReceipt({ result, answer, runDir, sentBefore = false, resumeCommand, destination }) {
+export function formatReceipt({ result, answer, runDir, sentBefore = false, resumeCommand, destination, atum }) {
   const reason = result.reason ? cleanLine(result.reason, REASON_CHARS) : '';
   if (result.kind === 'paid' || result.authorizationUsed === true) {
     // The settle hash comes from the merchant: link only a well-formed one, keep anything else on this line.
@@ -88,7 +88,7 @@ export function formatReceipt({ result, answer, runDir, sentBefore = false, resu
       ...(body
         ? ['merchant response (untrusted):', ...body.split(/[\n\u2028\u2029]/).map((line) => `| ${line}`)]
         : ["the merchant's response wasn't captured; fetching it again pays again"]),
-      `the settler is reimbursed from your deposit once ${destination.chainName} finalizes; nothing left to do`,
+      `the settlement operator is reimbursed from your deposit once ${destination.chainName} makes the payout final; nothing left to do`,
     ];
   }
   if (result.kind === 'held' && !sentBefore) {
@@ -96,6 +96,19 @@ export function formatReceipt({ result, answer, runDir, sentBefore = false, resu
       `not paid: ${reason}`,
       'the authorization was never sent, so your deposit is refunded after the deadline',
       "don't pay again for this purchase",
+    ];
+  }
+  if (result.authorizationUsed === false && result.settle) {
+    // What each party returned, verbatim, then what it means. Only the first lines quote anyone.
+    const { errorReason, details } = result.settle;
+    const outOfGas = /out of gas|gas required exceeds|insufficient funds/i.test(details ?? '');
+    return [
+      `merchant's facilitator answered: success false, errorReason ${cleanLine(String(errorReason), 80)}${details ? `, details "${cleanLine(details, REASON_CHARS)}"` : ''}`,
+      ...(atum?.status ? [`Atum gateway: payment ${atum.paymentId} status ${cleanLine(String(atum.status), 40)} (no error)`] : []),
+      `${destination?.chainName ?? 'merchant chain'}: the transfer authorization is unused`,
+      `not paid yet: the merchant's facilitator didn't submit the transfer${outOfGas ? ', because its own wallet is out of gas' : ''}. The merchant can retry until the authorization expires; if it doesn't, your deposit is refunded after the fulfillment deadline`,
+      "don't pay again for this purchase",
+      `check it with: ${resumeCommand} ${runDir}`,
     ];
   }
   return [
@@ -117,6 +130,7 @@ export function x402Merchant({ destination, maxAmount, rpcs, chain = evmChain({ 
   const binding = x402Binding({ destination, maxAmount });
   return {
     protocol: 'x402',
+    title: 'x402 payer · standard scheme',
     destination,
     executor: REQUEST_TRANSFER_AUTHORIZATION,
     maxSourceAmount: binding.maxSourceAmount,
@@ -128,7 +142,7 @@ export function x402Merchant({ destination, maxAmount, rpcs, chain = evmChain({ 
       const token = await chain.tokenDomain();
       const { entry, refused } = binding.selectEntry(request, { token });
       if (refused) return { refused };
-      return { entry, token, request, asks: `the merchant asks for ${units(entry.amount, destination.decimals)} ${destination.label}` };
+      return { entry, token, request, asks: `The merchant requests ${units(entry.amount, destination.decimals)} ${destination.label}` };
     },
     params: (selection, opts) => binding.paymentParams(selection.entry, { ...opts, token: selection.token }),
     preSignCheck: (prepared, selection, opts) => binding.preSignCheck(prepared, selection.entry, opts),

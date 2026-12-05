@@ -75,7 +75,7 @@ test('the second stack previews the quote with nothing signed, then says ask the
   const { run } = shellStack(world);
   const { code, text, last } = await run('preview', world.merchantUrl);
   assert.equal(code, 0, text);
-  assert.match(text, /the merchant asks for 0\.005000 USDC on Base/);
+  assert.match(text, /The merchant requests 0\.005000 USDC on Base/);
   assert.match(text, /preview only: nothing was signed or paid/);
   assert.equal(last, 'next: ask-then-buy');
   assert.equal(world.requests.some((r) => r.path === '/v1/payments'), false, 'nothing submitted');
@@ -94,7 +94,7 @@ test('the second stack signs the deposit with its raw key, submits it, and follo
   const { run, settings } = shellStack(world);
   const buy = await run('buy', world.merchantUrl);
   assert.ok(submitted, `the buy reached the submit: ${buy.text}`);
-  assert.match(buy.text, new RegExp(`signed the deposit as ${PAYER}`));
+  assert.match(buy.text, new RegExp(`Deposit signed by ${PAYER}`));
   assert.equal(buy.last, 'next: buy-again-ok', buy.text);
 
   const runDir = buy.lines.find((l) => l.startsWith('run: ')).slice('run: '.length);

@@ -249,7 +249,7 @@ try {
   console.log('case 3: killed after signing, then resumed');
   const submitsBefore = gateway.submits;
   const createdBefore = gateway.created;
-  const three = await runShell([merchantUrl], env, { killWhen: /signed the deposit/ });
+  const three = await runShell([merchantUrl], env, { killWhen: /Deposit signed by/ });
   assert.equal(three.signal, 'SIGKILL');
   const thirdRun = path.join(runs, readdirSync(runs).sort().at(-1));
   const again = await runShell([merchantUrl], env);
@@ -295,7 +295,7 @@ try {
   const createdBeforePrivy = gateway.created;
   const privyPaid = await runShell([`${merchantUrl}&case=5`, '--signer', 'privy'], privyEnv);
   assert.equal(privyPaid.code, 0, 'case 5 exits 0');
-  assert.match(privyPaid.out, new RegExp(`signed the deposit as ${privyEnv.PAYER_ADDRESS}`));
+  assert.match(privyPaid.out, new RegExp(`Deposit signed by ${privyEnv.PAYER_ADDRESS}`));
   assert.match(privyPaid.out, /paid: the merchant settled on Base/);
   assert.equal(await balanceOf(you.payTo) - beforePrivy, BigInt(you.amount));
   assert.equal(gateway.created - createdBeforePrivy, 1, 'one payment');
@@ -335,7 +335,7 @@ try {
   const privySlow = await runShell([`${merchantUrl}&case=6`, '--signer', 'privy'], privyEnv);
   assert.notEqual(privySlow.code, 0, 'case 7 fails');
   assert.match(privySlow.out, /the quote window ran out waiting for Privy/);
-  assert.doesNotMatch(privySlow.out, /signed the deposit/);
+  assert.doesNotMatch(privySlow.out, /Deposit signed by/);
   assert.equal(gateway.created - createdBeforeSlow, 0, 'nothing submitted');
   console.log('shell rehearsal passed');
 } finally {

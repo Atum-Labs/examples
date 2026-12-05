@@ -200,7 +200,7 @@ export async function submit(client, signed, requestId, run, resumeCommand) {
 
 function recordPayment(run, paymentId) {
   run.event('payment', { paymentId });
-  run.step(`payment ${paymentId} submitted`);
+  run.step(`Payment ${paymentId} submitted; settlement operators offer quotes`, undefined, undefined, '📤');
   return paymentId;
 }
 
