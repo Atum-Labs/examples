@@ -12,6 +12,7 @@
 import { createHash } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import express, { type Request, type Response } from "express";
+import { rateLimit } from "express-rate-limit";
 import { computeRequestHash, type DeclarationRequest } from "@atumlabs/payment-gateway-client/signing";
 import { decodeAgentSignature, AGENT_SIGNATURE_HEADER } from "./agent-signature.js";
 import { MAX_PROOF_AGE_MS, runChecks, type CheckName, type CheckResult, type PresentedPaymentRequest } from "./checks.js";
@@ -33,6 +34,8 @@ const SOURCE_MAX_AMOUNT = ((BigInt(FULFILLMENT_AMOUNT) * (10000n + MARKUP_BPS)) 
 // Bidding closes 3s after the agent builds the payment; attaching the presentation and the
 // merchant's checks take milliseconds of that.
 const QUOTE_DEADLINE_SECONDS = 3;
+/** Requests per minute one client address may make to the paid route; a re-attempting payment makes at most 24. */
+export const RATE_LIMIT_PER_MINUTE = 60;
 const FULFILLMENT_DEADLINE_SECONDS = 120;
 
 const HEADER_PAYMENT_REQUIRED = "PAYMENT-REQUIRED";
@@ -296,7 +299,16 @@ export async function startMerchant(options: MerchantOptions): Promise<RunningMe
     },
   };
 
-  app.get(DATASET_PATH, async (req: Request, res: Response) => {
+  // Every paid request runs signature checks, so one client must not be able to make the merchant do unbounded work.
+  const limiter = rateLimit({
+    windowMs: 60_000,
+    limit: RATE_LIMIT_PER_MINUTE,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    message: { error: "too many requests" },
+  });
+
+  app.get(DATASET_PATH, limiter, async (req: Request, res: Response) => {
     const challenge = (error?: string) => ({
       x402Version: 2,
       resource: { url: `${req.protocol}://${req.get("host")}${req.originalUrl}`, description: "Stablecoin FX rates dataset" },

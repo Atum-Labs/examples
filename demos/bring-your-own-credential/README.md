@@ -216,6 +216,7 @@ For **mainnet** (where authorized by Atum), point `GATEWAY_URL` and `PRESENTATIO
 - **The directory is a service** the merchant trusts to answer which keys are current for an agent ID. The merchant still verifies the wallet link itself, as [`src/checks.ts`](src/checks.ts) does.
 - **Every check stays ahead of `/verify` and `/settle`,** so a refused payment never reaches Atum.
 - **The served request hashes live in a store** every merchant instance shares, so a copy sent to another instance or after a restart is still refused.
+- **The paid route stays rate-limited.** Every paid request runs signature checks; the demo allows 60 requests a minute per client address.
 
 ## Testing
 

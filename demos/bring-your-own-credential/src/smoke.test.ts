@@ -30,6 +30,7 @@ import {
   DEST_NETWORK,
   SOURCE_ASSET,
   SOURCE_NETWORK,
+  RATE_LIMIT_PER_MINUTE,
   STUB_CORRIDOR,
   corridorFromGateway,
   httpFacilitator,
@@ -564,6 +565,18 @@ test("two copies of one payment sent at once: one is served, the other refused",
     const statuses = (await Promise.all([fetch(url, { headers }), fetch(url, { headers })])).map((r) => r.status);
     assert.deepEqual(statuses.sort(), [200, 409]);
     assert.deepEqual(merchant.calls, { verify: 1, settle: 1 });
+  } finally {
+    await merchant.close();
+  }
+});
+
+test("a client over the rate limit is answered 429 before any check runs", async () => {
+  const { merchant, headers, url } = await shopWith(never);
+  try {
+    for (let i = 0; i < RATE_LIMIT_PER_MINUTE; i++) assert.equal((await fetch(url)).status, 402);
+    const limited = await fetch(url, { headers });
+    assert.equal(limited.status, 429);
+    assert.deepEqual(merchant.calls, { verify: 0, settle: 0 });
   } finally {
     await merchant.close();
   }

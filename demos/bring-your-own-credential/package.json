@@ -20,6 +20,7 @@
     "dotenv": "16.6.1",
     "ethers": "6.17.0",
     "express": "4.22.3",
+    "express-rate-limit": "8.7.5",
     "jsonld": "8.3.3",
     "tweetnacl": "1.0.3"
   },
