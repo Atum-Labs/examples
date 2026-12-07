@@ -43,7 +43,7 @@ export function settingsFromEnv(env: NodeJS.ProcessEnv = process.env): Settings 
   const real = Boolean(env.PRIVATE_KEY);
   if (env.RUN_REAL_E2E === "1" && !real) throw new Error("RUN_REAL_E2E=1 needs PRIVATE_KEY: a real run pays from that wallet");
   if (real && !ADDRESS_RE.test(env.DEST_ADDRESS ?? "")) {
-    throw new Error("a real run needs DEST_ADDRESS: the merchant's receiving address on Base Sepolia");
+    throw new Error("a real run needs DEST_ADDRESS: the merchant's receiving address on the destination chain");
   }
   const stubPendingAttempts = Number(env.STUB_PENDING_ATTEMPTS || 0);
   if (!Number.isInteger(stubPendingAttempts) || stubPendingAttempts < 0) {

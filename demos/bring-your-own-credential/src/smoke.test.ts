@@ -60,6 +60,12 @@ function run(
       PRESENTATION_DOMAIN: "",
       RPC_URL: "",
       DEST_ADDRESS: "",
+      SOURCE_NETWORK: "",
+      SOURCE_ASSET: "",
+      DEST_NETWORK: "",
+      DEST_ASSET: "",
+      FULFILLMENT_AMOUNT: "",
+      MARKUP_BPS: "",
       STUB_PENDING_ATTEMPTS: process.env.STUB_PENDING_ATTEMPTS ?? "",
       ...overrides,
     };
@@ -96,6 +102,28 @@ test("npm start (stub) runs the eight steps and ends with the revoked key refuse
   assert.match(stdout, /✔ signed by the issuer {2}✔ not expired {2}✔ about 0x[0-9a-fA-F]{40} {2}✔ for this payment {2}✔ K1 current for agent_7f3c/);
   assert.match(stdout, /✔ paid with K2, every check passed · payment pay_stub_/);
   assert.match(stdout, /K2 revoked → ✘ merchant refused at agent-key-current \(K2 is revoked for agent_7f3c\), nothing paid/);
+});
+
+test("the corridor, amount and markup come from the environment", { timeout: 120_000 }, async () => {
+  const reversed = {
+    SOURCE_NETWORK: "eip155:84532",
+    SOURCE_ASSET: "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+    DEST_NETWORK: "eip155:42431",
+    DEST_ASSET: "0x20c0000000000000000000000000000000000000",
+    FULFILLMENT_AMOUNT: "70000",
+  };
+  const start = await run("src/main.ts", [], reversed);
+  assert.equal(start.code, 0, `exit ${start.code}\n${start.stdout}\n${start.stderr}`);
+  assert.match(start.stdout, /402: pay 0\.07 pathUSD, Base Sepolia USDC → Tempo \(Moderato\) pathUSD/);
+  assert.match(start.stdout, /K2 revoked → ✘ merchant refused at agent-key-current/);
+
+  const tamper = await run("src/tamper.ts", [], reversed);
+  assert.equal(tamper.code, 0, `exit ${tamper.code}\n${tamper.stdout}\n${tamper.stderr}`);
+
+  // Above the 500 bps the agent allows by default, so the agent refuses to sign.
+  const markup = await run("src/main.ts", [], { MARKUP_BPS: "600" });
+  assert.equal(markup.code, 1);
+  assert.match(markup.stderr, /exceeds the 500 bps the payer allows/);
 });
 
 test("npm run tamper (stub) refuses every mode and exits 0", { timeout: 120_000 }, async () => {

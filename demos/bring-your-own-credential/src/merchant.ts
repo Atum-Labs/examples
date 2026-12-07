@@ -18,14 +18,17 @@ import type { AgentDirectory } from "./directory.js";
 
 export const DATASET_PATH = "/dataset";
 
-// The merchant's business config: Tempo Moderato pathUSD in, 0.05 USDC out on Base Sepolia.
-export const SOURCE_NETWORK = "eip155:42431";
-export const SOURCE_ASSET = "0x20c0000000000000000000000000000000000000";
-export const DEST_NETWORK = "eip155:84532";
-export const DEST_ASSET = "0x036CbD53842c5426634e7929541eC2318f3dCF7e";
-export const FULFILLMENT_AMOUNT = "50000";
-// The payer's spend cap on the source chain: the fulfillment amount plus 3% for fees.
-const SOURCE_MAX_AMOUNT = ((BigInt(FULFILLMENT_AMOUNT) * 10300n) / 10000n).toString();
+// The merchant's business config. Defaults: Tempo (Moderato) pathUSD in, Base Sepolia USDC out.
+export const SOURCE_NETWORK = process.env.SOURCE_NETWORK || "eip155:42431"; // Tempo Moderato
+export const SOURCE_ASSET = process.env.SOURCE_ASSET || "0x20c0000000000000000000000000000000000000"; // Tempo pathUSD
+export const DEST_NETWORK = process.env.DEST_NETWORK || "eip155:84532"; // Base Sepolia
+export const DEST_ASSET = process.env.DEST_ASSET || "0x036CbD53842c5426634e7929541eC2318f3dCF7e"; // Base Sepolia USDC
+// What the merchant receives on the destination chain, in atomic units: 50000 = 0.05 of a
+// 6-decimal token. It does not scale to DEST_ASSET's decimals; set it for that token.
+export const FULFILLMENT_AMOUNT = process.env.FULFILLMENT_AMOUNT || "50000";
+// The payer's spend cap on the source chain: the fulfillment amount plus a markup for fees.
+const MARKUP_BPS = BigInt(process.env.MARKUP_BPS || "300");
+const SOURCE_MAX_AMOUNT = ((BigInt(FULFILLMENT_AMOUNT) * (10000n + MARKUP_BPS)) / 10000n).toString();
 // Bidding closes 3s after the agent builds the payment; attaching the presentation and the
 // merchant's checks take milliseconds of that.
 const QUOTE_DEADLINE_SECONDS = 3;
@@ -83,10 +86,21 @@ export const STUB_CORRIDOR: CorridorContracts = {
   fulfillmentVerifierEndpoint: "http://localhost:8080/veri-fill",
 };
 
-const STUB_TOKENS: Record<string, { symbol: string; address: string; decimals: number }> = {
-  [SOURCE_NETWORK]: { symbol: "pathUSD", address: SOURCE_ASSET, decimals: 6 },
-  [DEST_NETWORK]: { symbol: "USDC", address: DEST_ASSET, decimals: 6 },
-};
+const STUB_KNOWN_TOKENS = new Map<string, { symbol: string; decimals: number }>([
+  ["0x036cbd53842c5426634e7929541ec2318f3dcf7e", { symbol: "USDC", decimals: 6 }], // Base Sepolia
+  ["0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", { symbol: "USDC", decimals: 6 }], // Base
+  ["0x20c0000000000000000000000000000000000000", { symbol: "pathUSD", decimals: 6 }], // Tempo
+]);
+
+/** The tokens a stub run's corridor lookup lists for `chainId`, or undefined for a chain outside the corridor. */
+function stubTokens(chainId: string): { symbol: string; address: string; decimals: number }[] | undefined {
+  if (chainId !== SOURCE_NETWORK && chainId !== DEST_NETWORK) return undefined;
+  const assets = [...(chainId === SOURCE_NETWORK ? [SOURCE_ASSET] : []), ...(chainId === DEST_NETWORK ? [DEST_ASSET] : [])];
+  return assets.flatMap((address) => {
+    const known = STUB_KNOWN_TOKENS.get(address.toLowerCase());
+    return known ? [{ ...known, address }] : [];
+  });
+}
 
 export interface Offer {
   scheme: "atum-escrow";
@@ -240,8 +254,8 @@ export async function startMerchant(options: MerchantOptions): Promise<RunningMe
   if (options.serveStubDefaults) {
     app.get("/v1/defaults", (req: Request, res: Response) => {
       const chainId = String(req.query.chain_id);
-      const token = STUB_TOKENS[chainId];
-      if (!token) {
+      const tokens = stubTokens(chainId);
+      if (!tokens) {
         res.status(404).json({ error: "this stub serves only its own corridor's chains" });
         return;
       }
@@ -251,7 +265,7 @@ export async function startMerchant(options: MerchantOptions): Promise<RunningMe
         quote_selector: contracts.reserver,
         fulfillment_proxy: contracts.fulfillmentProxy,
         fulfillment_verifier: { account: contracts.releaser, endpoint: contracts.fulfillmentVerifierEndpoint },
-        tokens: [token],
+        tokens,
       });
     });
   }
