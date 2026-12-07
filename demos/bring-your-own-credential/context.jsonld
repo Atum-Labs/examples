@@ -1,0 +1,10 @@
+{
+  "@context": {
+    "@version": 1.1,
+    "@protected": true,
+    "cn": "https://card-network.example/credentials/v1#",
+    "VerifiedCardholderCredential": "cn:VerifiedCardholderCredential",
+    "cardholderVerified": "cn:cardholderVerified",
+    "agentId": "cn:agentId"
+  }
+}
