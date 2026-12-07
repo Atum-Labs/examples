@@ -215,8 +215,8 @@ For **mainnet** (where authorized by Atum), point `GATEWAY_URL` and `PRESENTATIO
 - **The issuer publishes its key.** The merchant resolves the issuer's DID to its current key from a source it trusts, instead of a key generated per run.
 - **The directory is a service** the merchant trusts to answer which keys are current for an agent ID. The merchant still verifies the wallet link itself, as [`src/checks.ts`](src/checks.ts) does.
 - **Every check stays ahead of `/verify` and `/settle`,** so a refused payment never reaches Atum.
-- **The served request hashes live in a store** every merchant instance shares, so a copy sent to another instance or after a restart is still refused.
-- **The paid route stays rate-limited.** Every paid request runs signature checks; the demo allows 60 requests a minute per client address.
+- **The served request hashes and the purchases at Atum live in a store** every merchant instance shares, so a copy sent to another instance or after a restart is still refused, and a re-attempt there still collects its purchase. The demo keeps both in memory.
+- **The paid route stays rate-limited.** Every paid request runs signature checks; the demo allows 60 requests a minute per client address. Behind a load balancer or proxy, set Express's [`trust proxy`](https://expressjs.com/en/guide/behind-proxies.html) to match it, or every agent shares the proxy's address and one limit.
 
 ## Testing
 
@@ -231,7 +231,9 @@ From the repo root, `npm run test:demos` runs the same, and `npm run test:e2e:de
 
 ## Settlement outcomes
 
-Settlement behaves as in [`x402-accept-payments`](../../x402-accept-payments/README.md#settlement-outcomes): when it outruns the gateway's synchronous window (~30s), the merchant answers that the payment is still settling, and the agent re-attempts the same purchase until it has an outcome. Each attempt is fresh: the agent signs a new presentation bound to it, the merchant runs its checks again, and the attempt resolves onto the original payment.
+Settlement behaves as in [`x402-accept-payments`](../../x402-accept-payments/README.md#settlement-outcomes): when it outruns the gateway's synchronous window (~30s), the merchant answers that the payment is still settling, and the agent re-attempts the same purchase until it has an outcome. Each attempt is fresh: the agent signs a new presentation bound to it, and the attempt resolves onto the original payment.
+
+The merchant runs all five checks before a purchase first reaches Atum. A re-attempt of a purchase Atum has already taken (the same wallet, purchase identifier and `request_id`) is checked only for `bound-to-payment`, because it was paid for when every check passed: the wallet's fresh signature over the new attempt is what ties it to that purchase, so neither the credential nor the agent key is checked again. The merchant remembers such a purchase for 10 minutes from Atum's first answer; a re-attempt after that is checked in full. So if the agent's key is revoked while its payment settles, that purchase is still delivered, and the next purchase with the key is refused. If the merchant answers a re-attempt without a settlement report (for example `429` from the rate limit), the agent keeps re-attempting, and names the payment if it gives up.
 
 To watch it locally with no funds:
 

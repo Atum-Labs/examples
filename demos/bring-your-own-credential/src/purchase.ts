@@ -76,27 +76,46 @@ function settleReportOf(response: Response): SettleReport | undefined {
 /**
  * Drives one purchase to a terminal outcome, re-attempting while it is still settling.
  *
- * @throws if the payment failed terminally, was refused by the facilitator, or never settled in time
+ * @throws if the payment failed terminally, was refused by the facilitator, or never settled in time;
+ *   once a payment exists, every error names it
  */
 export async function payPurchase(attempt: () => Promise<Response>, options: PurchaseOptions = {}): Promise<PurchaseOutcome> {
   const maxAttempts = options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
   const intervalMs = options.intervalMs ?? DEFAULT_INTERVAL_MS;
   let paymentId: string | undefined;
   let networkErrors = 0;
+  // The merchant's answer to the last attempt, when it carried no settlement report.
+  let unsettledStatus: number | undefined;
+  const wait = `re-attempting in ${Math.round(intervalMs / 1000)}s`;
 
   for (let i = 1; i <= maxAttempts; i++) {
     let response: Response;
     try {
       response = await attempt();
     } catch (err) {
-      if (!isNetworkError(err) || ++networkErrors >= MAX_CONSECUTIVE_NETWORK_ERRORS || i === maxAttempts) throw err;
+      if (!isNetworkError(err) || ++networkErrors >= MAX_CONSECUTIVE_NETWORK_ERRORS || i === maxAttempts) {
+        if (paymentId === undefined) throw err;
+        throw new Error(
+          `payment ${paymentId} is still settling, but re-attempting it failed: ${describeError(err)}. ` +
+            `It is not lost: a re-attempt under the same purchase identifier collects its outcome.`,
+        );
+      }
       console.log(`     ⏳  network error: ${describeCause(err.cause)}, re-attempting now`);
       continue;
     }
     networkErrors = 0;
     const settle = settleReportOf(response);
-    // No PAYMENT-RESPONSE: nothing was settled (the merchant refused, or no payment was built).
-    if (!settle) return { response, attempts: i };
+    if (!settle) {
+      // No PAYMENT-RESPONSE and no payment yet: nothing was settled (the merchant refused, or no payment was built).
+      if (paymentId === undefined) return { response, attempts: i };
+      // The payment already reached Atum; a refused re-attempt (a rate limit, a facilitator outage) does not undo it.
+      unsettledStatus = response.status;
+      if (i === maxAttempts) break;
+      console.log(`     ⏳  merchant answered HTTP ${response.status} (payment ${paymentId} is settling), ${wait}`);
+      await sleep(intervalMs);
+      continue;
+    }
+    unsettledStatus = undefined;
 
     paymentId = settle.extensions?.atum?.paymentId ?? paymentId;
     if (settle.success) return { response, settle, attempts: i };
@@ -111,12 +130,13 @@ export async function payPurchase(attempt: () => Promise<Response>, options: Pur
       );
     }
     if (i === maxAttempts) break;
-    console.log(`     ⏳  still settling (payment ${paymentId}), re-attempting in ${Math.round(intervalMs / 1000)}s`);
+    console.log(`     ⏳  still settling (payment ${paymentId}), ${wait}`);
     await sleep(intervalMs);
   }
 
   throw new Error(
-    `payment ${paymentId} was still settling after ${maxAttempts} attempts. It is not lost: ` +
-      `a re-attempt under the same purchase identifier collects its outcome.`,
+    `payment ${paymentId} was still settling after ${maxAttempts} attempts` +
+      (unsettledStatus !== undefined ? ` (the merchant's last answer: HTTP ${unsettledStatus})` : "") +
+      `. It is not lost: a re-attempt under the same purchase identifier collects its outcome.`,
   );
 }

@@ -38,6 +38,19 @@ test("a valid payment passes every check", async () => {
   assert.deepEqual(verdicts(results), CHECK_NAMES.map((c) => `${c} ✔`));
 });
 
+test("only the checks asked for run, in their usual order", async () => {
+  const agent = await enrolledAgent(wallet);
+  agent.directory.revoke(AGENT_ID, "K1");
+  const sent = await presentPayment(wallet, [await validCredential(wallet)], agent);
+  const results = await runChecks({ ...sent, now: new Date(), domain: DOMAIN, directory: agent.directory, only: ["bound-to-payment"] });
+  assert.deepEqual(verdicts(results), ["bound-to-payment ✔"]);
+
+  const other = await presentPayment(wallet, [await validCredential(wallet)], agent);
+  const unbound = await presentPayment(wallet, [await validCredential(wallet)], agent, { challenge: other.requestHash });
+  const refused = await runChecks({ ...unbound, now: new Date(), domain: DOMAIN, directory: agent.directory, only: ["bound-to-payment"] });
+  assert.deepEqual(verdicts(refused), ["bound-to-payment ✘"]);
+});
+
 const DAY_MS = 24 * 3600_000;
 
 const tampers: Array<{ name: string; failsAt: CheckName; reason: RegExp; send: () => Promise<Parameters<typeof runChecks>[0]> }> = [

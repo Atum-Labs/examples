@@ -28,11 +28,11 @@ export const DOMAIN = "did:web:testnet.atum.network";
 export const SOURCE_CHAIN = "eip155:42431";
 const DAY_MS = 24 * 3600_000;
 
-export function paymentRequestFor(account: string): PresentedPaymentRequest {
+export function paymentRequestFor(account: string, requestId = `req_x402_${randomUUID()}`): PresentedPaymentRequest {
   const now = Date.now();
   return {
     version: "1.0",
-    request_id: `req_x402_${randomUUID()}`,
+    request_id: requestId,
     source: { asset_identifier: `${SOURCE_CHAIN}/erc20:0x20c0000000000000000000000000000000000000`, account },
     destination: [
       {
@@ -71,6 +71,8 @@ export interface PresentOptions {
   challenge?: string;
   /** The request hash the agent signs. Defaults to the payment's own. */
   agentSigned?: string;
+  /** The payment's request_id, as a re-attempt of a purchase reuses it. Defaults to a fresh one. */
+  requestId?: string;
 }
 
 /** Signs the payment request, attaches a presentation of `credentials`, and signs as the agent: what the agent sends. */
@@ -80,7 +82,7 @@ export async function presentPayment(
   agent: { keyId: string; key: nacl.SignKeyPair },
   options: PresentOptions = {},
 ): Promise<{ paymentRequest: PresentedPaymentRequest; agentSignature: AgentSignature; requestHash: string }> {
-  const signed = (await signDeclaration(paymentRequestFor(wallet.address) as unknown as DeclarationRequest, signerFromEthersWallet(wallet), {
+  const signed = (await signDeclaration(paymentRequestFor(wallet.address, options.requestId) as unknown as DeclarationRequest, signerFromEthersWallet(wallet), {
     chainId: Number(SOURCE_CHAIN.split(":")[1]),
   })) as unknown as PresentedPaymentRequest;
   const requestHash = await computeRequestHash(signed as unknown as DeclarationRequest);

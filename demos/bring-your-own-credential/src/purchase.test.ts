@@ -5,7 +5,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { payPurchase, type SettleReport } from "./purchase.js";
+import { describeError, payPurchase, type SettleReport } from "./purchase.js";
 
 const answer = (status: number, settle?: SettleReport): Response =>
   new Response("{}", {
@@ -41,6 +41,28 @@ test("a response without a settlement report is returned as is (the merchant ref
   const outcome = await payPurchase(async () => answer(403));
   assert.equal(outcome.response.status, 403);
   assert.equal(outcome.settle, undefined);
+});
+
+test("once a payment exists, an answer without a settlement report is re-attempted", async () => {
+  const answers = [answer(402, pending), answer(403), answer(429), answer(200, { success: true })];
+  const outcome = await payPurchase(async () => answers.shift()!, { intervalMs: 1 });
+  assert.equal(outcome.attempts, 4);
+  assert.equal(outcome.settle?.success, true);
+});
+
+test("giving up on a payment that exists names it and the merchant's last answer", async () => {
+  let attempts = 0;
+  await assert.rejects(
+    payPurchase(async () => (attempts++ === 0 ? answer(402, pending) : answer(429)), { maxAttempts: 3, intervalMs: 1 }),
+    /payment pay_1 was still settling after 3 attempts \(the merchant's last answer: HTTP 429\)/,
+  );
+  attempts = 0;
+  const dropped = () => Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNRESET", message: "read ECONNRESET" } });
+  await assert.rejects(
+    payPurchase(async () => (attempts++ === 0 ? answer(402, pending) : Promise.reject(dropped())), { intervalMs: 1 }),
+    (err: Error) => /^payment pay_1 is still settling, but re-attempting it failed: fetch failed: read ECONNRESET\. It is not lost: [^:]*outcome\.$/.test(describeError(err)),
+  );
+  assert.equal(attempts, 4);
 });
 
 test("network errors are re-attempted, up to three in a row", async () => {

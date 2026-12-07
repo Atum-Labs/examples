@@ -60,6 +60,8 @@ export interface CheckInput {
   /** The presentation domain Atum's environment expects, e.g. `did:web:testnet.atum.network`. */
   domain: string;
   directory: AgentDirectory;
+  /** The checks to run, in their usual order. Default: all of them. */
+  only?: readonly CheckName[];
 }
 
 // The presentation is built just before the payment is sent, and a re-attempt builds a new one.
@@ -67,7 +69,7 @@ export const MAX_PROOF_AGE_MS = 5 * 60_000;
 
 /** Runs the checks in order and returns each one run, stopping at the first that fails. */
 export async function runChecks(input: CheckInput): Promise<CheckResult[]> {
-  const { paymentRequest, agentSignature, now, domain, directory } = input;
+  const { paymentRequest, agentSignature, now, domain, directory, only = CHECK_NAMES } = input;
   const { source, presentation } = paymentRequest;
   if (Number.isNaN(now.getTime())) throw new Error("runChecks: now is not a valid date");
   // Read inside the checks, so a malformed source fails a named check rather than escaping.
@@ -160,7 +162,7 @@ export async function runChecks(input: CheckInput): Promise<CheckResult[]> {
   };
 
   const results: CheckResult[] = [];
-  for (const check of CHECK_NAMES) {
+  for (const check of CHECK_NAMES.filter((name) => only.includes(name))) {
     let failure: Failure | undefined;
     try {
       failure = await checks[check]();

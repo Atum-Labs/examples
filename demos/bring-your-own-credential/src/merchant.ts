@@ -4,9 +4,10 @@
  */
 
 /**
- * The merchant: an x402 server that sells a dataset. A paid request runs the credential checks
- * first; any failure answers 403 and nothing is sent to Atum. Only a payment that passes every
- * check goes on to the facilitator's /verify and /settle.
+ * The merchant: an x402 server that sells a dataset. A purchase runs the credential checks before
+ * it first reaches Atum; any failure answers 403 and nothing is sent to Atum. Only a payment that
+ * passes every check goes on to the facilitator's /verify and /settle. A re-attempt of a purchase
+ * Atum already took is checked only for `bound-to-payment`: it was paid for when every check passed.
  */
 
 import { createHash } from "node:crypto";
@@ -37,6 +38,8 @@ const QUOTE_DEADLINE_SECONDS = 3;
 /** Requests per minute one client address may make to the paid route; a re-attempting payment makes at most 24. */
 export const RATE_LIMIT_PER_MINUTE = 60;
 const FULFILLMENT_DEADLINE_SECONDS = 120;
+// Longer than the agent keeps re-attempting a purchase (about two minutes).
+const PURCHASE_MEMORY_MS = 10 * 60_000;
 
 const HEADER_PAYMENT_REQUIRED = "PAYMENT-REQUIRED";
 const HEADER_PAYMENT_RESPONSE = "PAYMENT-RESPONSE";
@@ -176,9 +179,34 @@ export function httpFacilitator(baseUrl: string): Facilitator {
   return { verify: (body) => post("verify", body), settle: (body) => post("settle", body) };
 }
 
-function purchaseOf(extensions: Record<string, unknown> | undefined): string {
+function purchaseIdOf(extensions: Record<string, unknown> | undefined): string | undefined {
   const entry = extensions?.[PAYMENT_IDENTIFIER] as { info?: { id?: unknown } } | undefined;
-  return typeof entry?.info?.id === "string" ? entry.info.id : "(unnamed)";
+  return typeof entry?.info?.id === "string" ? entry.info.id : undefined;
+}
+
+function purchaseOf(extensions: Record<string, unknown> | undefined): string {
+  return purchaseIdOf(extensions) ?? "(unnamed)";
+}
+
+/**
+ * The paying wallet, purchase identifier and `request_id`: Atum de-duplicates on `request_id`, and
+ * keying on all three keeps a new identifier from passing as a known purchase on any facilitator.
+ */
+function purchaseKeyOf(paymentPayload: PaymentPayload, paymentRequest: PresentedPaymentRequest): string | undefined {
+  const purchaseId = purchaseIdOf(paymentPayload.extensions);
+  const { request_id: requestId } = paymentRequest;
+  const account = paymentRequest.source?.account;
+  return purchaseId !== undefined && typeof requestId === "string" && requestId !== "" && typeof account === "string"
+    ? JSON.stringify([account.toLowerCase(), purchaseId, requestId])
+    : undefined;
+}
+
+/** Drops the entries older than `maxAgeMs`; each map is kept in the order its entries were last set. */
+function forgetOlderThan(map: Map<string, number>, maxAgeMs: number, now: number): void {
+  for (const [key, seen] of map) {
+    if (now - seen <= maxAgeMs) break;
+    map.delete(key);
+  }
 }
 
 /**
@@ -255,6 +283,8 @@ export async function startMerchant(options: MerchantOptions): Promise<RunningMe
   const calls = { verify: 0, settle: 0 };
   // Request hashes already sent to Atum, with when. Past MAX_PROOF_AGE_MS a replay fails bound-to-payment anyway.
   const presented = new Map<string, number>();
+  // Purchases Atum answered with a payment, with Atum's first answer. Their re-attempts collect what was paid for.
+  const atAtum = new Map<string, number>();
   const app = express();
 
   if (options.serveStubDefaults) {
@@ -337,13 +367,17 @@ export async function startMerchant(options: MerchantOptions): Promise<RunningMe
       return;
     }
 
-    // Before any money moves: every check must pass, or the payment never reaches Atum.
+    // Before any money moves: every check must pass, or the payment never reaches Atum. A purchase
+    // Atum already took passed them then; its re-attempt only has to come from the same wallet.
+    const purchaseKey = purchaseKeyOf(paymentPayload, paymentRequest as PresentedPaymentRequest);
+    forgetOlderThan(atAtum, PURCHASE_MEMORY_MS, Date.now());
     const results = await runChecks({
       paymentRequest: paymentRequest as PresentedPaymentRequest,
       agentSignature: decodeAgentSignature(req.get(AGENT_SIGNATURE_HEADER)),
       now: new Date(),
       domain,
       directory,
+      ...(purchaseKey !== undefined && atAtum.has(purchaseKey) ? { only: ["bound-to-payment"] as const } : {}),
     });
     options.onChecked?.(results);
     const failed = results.find((result) => !result.ok);
@@ -356,10 +390,7 @@ export async function startMerchant(options: MerchantOptions): Promise<RunningMe
     // A copy of a payment that already reached Atum is not served again; an honest re-attempt is a new payment request.
     const requestHash = await computeRequestHash(paymentRequest as unknown as DeclarationRequest);
     const at = Date.now();
-    for (const [hash, seen] of presented) {
-      if (at - seen <= MAX_PROOF_AGE_MS) break;
-      presented.delete(hash);
-    }
+    forgetOlderThan(presented, MAX_PROOF_AGE_MS, at);
     if (presented.has(requestHash)) {
       res.status(409).json({ error: "this payment was already presented" });
       return;
@@ -386,6 +417,10 @@ export async function startMerchant(options: MerchantOptions): Promise<RunningMe
       console.error(`facilitator /settle failed: ${String(err)}`);
       res.status(502).json({ error: "facilitator /settle unreachable" });
       return;
+    }
+    // Counted from the first answer, never renewed, so a revoked key cannot keep collecting by re-attempting.
+    if (purchaseKey !== undefined && settled.extensions?.atum?.paymentId && !atAtum.has(purchaseKey)) {
+      atAtum.set(purchaseKey, Date.now());
     }
     // Set on every settle answer: the payer reads it to decide whether to re-attempt.
     res.setHeader(HEADER_PAYMENT_RESPONSE, encodeHeader(settled));

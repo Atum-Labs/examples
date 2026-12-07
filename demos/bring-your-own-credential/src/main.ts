@@ -14,7 +14,7 @@ import { randomBytes } from "node:crypto";
 import nacl from "tweetnacl";
 import { didForAccount } from "@atumlabs/payment-gateway-client/signing";
 import { createAgent, type Agent } from "./agent.js";
-import type { CheckName, CheckResult } from "./checks.js";
+import { CHECK_NAMES, type CheckName, type CheckResult } from "./checks.js";
 import { AgentDirectory, walletLinkMessage } from "./directory.js";
 import { banner, chainName, corridorLabel, formatAmount, assetName, style, txLink } from "./display.js";
 import { atSecond, issueCredential } from "./issuer.js";
@@ -75,7 +75,8 @@ let lastChecks: CheckResult[] = [];
 let merchant: RunningMerchant;
 try {
   merchant = await startMerchantFor(settings, directory, (results) => {
-    lastChecks = results;
+    // A re-attempt of a purchase at Atum runs only bound-to-payment; keep the purchase's full run.
+    if (results.length === CHECK_NAMES.length) lastChecks = results;
     once("checks", () => {
       step(5, "Merchant checked, before any money moved:");
       printChecks(results, currentKeyId);

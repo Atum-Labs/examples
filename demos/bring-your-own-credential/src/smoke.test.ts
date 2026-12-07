@@ -10,6 +10,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import express from "express";
+import nacl from "tweetnacl";
 import { Wallet, getAddress } from "ethers";
 import {
   computeRequestHash,
@@ -21,7 +22,7 @@ import {
 } from "@atumlabs/payment-gateway-client/signing";
 import { createAgent, type SentPayment } from "./agent.js";
 import { AGENT_SIGNATURE_HEADER, decodeAgentSignature, encodeAgentSignature, verifyAgentSignature } from "./agent-signature.js";
-import type { CheckResult } from "./checks.js";
+import { CHECK_NAMES, type CheckResult } from "./checks.js";
 import { AgentDirectory } from "./directory.js";
 import { issuerContexts } from "./issuer.js";
 import {
@@ -80,14 +81,14 @@ function run(
   });
 }
 
-async function stubShop(pendingAttempts = 0) {
+async function stubShop(pendingAttempts = 0, facilitator: Facilitator = stubFacilitator({ pendingAttempts })) {
   const wallet = randomWallet();
   const directory = new AgentDirectory();
   const checks: CheckResult[][] = [];
   const merchant = await startMerchant({
     contracts: STUB_CORRIDOR,
     destAddress: "0x000000000000000000000000000000000000dEaD",
-    facilitator: stubFacilitator({ pendingAttempts }),
+    facilitator,
     directory,
     domain: DOMAIN,
     serveStubDefaults: true,
@@ -244,14 +245,179 @@ test("a re-attempt while settling re-signs the presentation and lands on the sam
     const outcome = await agent.buy(`${shop.merchant.url}${DATASET_PATH}`, "order_reattempt_test", { intervalMs: 10 });
     assert.equal(outcome.attempts, 3);
     assert.equal(outcome.settle?.success, true);
-    assert.equal(shop.checks.length, 3);
-    assert.ok(shop.checks.every((results) => results.length === 5 && results.every((r) => r.ok)));
-    // Each attempt is a new payment request with its own presentation...
+    // Every check ran before the payment first reached Atum; a re-attempt only has to come from the same wallet.
+    assert.deepEqual(
+      shop.checks.map((results) => results.map((r) => `${r.check} ${r.ok ? "✔" : "✘"}`)),
+      [CHECK_NAMES.map((c) => `${c} ✔`), ["bound-to-payment ✔"], ["bound-to-payment ✔"]],
+    );
+    // Each attempt is a new payment request with its own presentation, under one request_id...
     assert.equal(new Set(sent.map((s) => s.requestHash)).size, 3);
+    assert.equal(new Set(sent.map((s) => s.paymentRequest.request_id)).size, 1);
     assert.equal(new Set(sent.map((s) => JSON.stringify(s.paymentRequest.presentation))).size, 3);
     // ...that the purchase identifier resolves onto one payment.
     assert.equal(paymentIds.length, 3);
     assert.equal(new Set(paymentIds).size, 1);
+  } finally {
+    await shop.merchant.close();
+  }
+});
+
+test("a key revoked while its payment settles still collects the purchase; the next purchase is refused", async () => {
+  const shop = await stubShop(2);
+  let revoked = false;
+  const revokingAfterPending: typeof fetch = async (input, init) => {
+    const response = await fetch(input, init);
+    if (!revoked && response.headers.get("payment-response")) {
+      shop.directory.revoke(AGENT_ID, "K1");
+      revoked = true;
+    }
+    return response;
+  };
+  try {
+    const agent = createAgent({
+      wallet: shop.wallet,
+      agentId: AGENT_ID,
+      key: shop.key,
+      credentials: [await validCredential(shop.wallet)],
+      domain: DOMAIN,
+      gatewayUrl: shop.merchant.url,
+      fetch: revokingAfterPending,
+    });
+    const outcome = await agent.buy(`${shop.merchant.url}${DATASET_PATH}`, "order_revoked_while_settling", { intervalMs: 10 });
+    assert.ok(revoked);
+    assert.equal(outcome.attempts, 3);
+    assert.equal(outcome.settle?.success, true);
+    assert.equal(outcome.response.status, 200);
+    assert.equal(((await outcome.response.json()) as { status: string }).status, "fulfilled");
+
+    const before = { ...shop.merchant.calls };
+    const next = await agent.buy(`${shop.merchant.url}${DATASET_PATH}`, "order_after_revocation", { intervalMs: 10 });
+    assert.equal(next.response.status, 403);
+    assert.equal(((await next.response.json()) as { check: string }).check, "agent-key-current");
+    assert.deepEqual(shop.merchant.calls, before);
+  } finally {
+    await shop.merchant.close();
+  }
+});
+
+test("a re-attempt skips checks only for the same wallet and purchase, bound to that attempt, for 10 minutes", async () => {
+  const shop = await stubShop(1);
+  let purchaseId = "order_known";
+  const url = `${shop.merchant.url}${DATASET_PATH}`;
+  const send = async (sent: Awaited<ReturnType<typeof presentPayment>>) =>
+    fetch(url, {
+      headers: {
+        "payment-signature": Buffer.from(
+          JSON.stringify({ x402Version: 2, payload: { paymentRequest: sent.paymentRequest }, extensions: { "payment-identifier": { info: { id: purchaseId } } } }),
+        ).toString("base64"),
+        [AGENT_SIGNATURE_HEADER]: encodeAgentSignature(sent.agentSignature),
+      },
+    });
+  const k1 = { keyId: "K1", key: nacl.sign.keyPair.fromSecretKey(shop.key.secretKey) };
+  try {
+    const credential = await validCredential(shop.wallet);
+    const requestId = "req_x402_known";
+    const first = await send(await presentPayment(shop.wallet, [credential], k1, { requestId }));
+    assert.equal(first.status, 402, "the stub's first answer: still settling");
+    const calls = { ...shop.merchant.calls };
+
+    const other = await presentPayment(shop.wallet, [credential], k1);
+    const unbound = await send(await presentPayment(shop.wallet, [credential], k1, { requestId, challenge: other.requestHash }));
+    assert.equal(unbound.status, 403);
+    assert.equal(((await unbound.json()) as { check: string }).check, "bound-to-payment");
+    assert.deepEqual(shop.checks.at(-1)!.map((r) => r.check), ["bound-to-payment"]);
+
+    // Another wallet presenting this request_id is a new purchase.
+    const stranger = randomWallet();
+    const theirs = await send(await presentPayment(stranger, [await validCredential(stranger)], k1, { requestId }));
+    assert.equal(theirs.status, 403);
+    assert.equal(shop.checks.at(-1)!.length, CHECK_NAMES.length);
+    assert.deepEqual(shop.merchant.calls, calls);
+
+    // A new purchase identifier under a known request_id is a new purchase: checked in full, and K1 is revoked.
+    shop.directory.revoke(AGENT_ID, "K1");
+    purchaseId = "order_new";
+    const renamed = await send(await presentPayment(shop.wallet, [credential], k1, { requestId }));
+    assert.equal(renamed.status, 403);
+    assert.equal(((await renamed.json()) as { check: string }).check, "agent-key-current");
+    purchaseId = "order_known";
+    assert.deepEqual(shop.merchant.calls, calls);
+
+    // The merchant remembers the purchase for 10 minutes from Atum's first answer, however often it is
+    // re-attempted; a re-attempt after that is checked in full.
+    const start = Date.now();
+    const reattemptAt = async (minutes: number) => {
+      mock.timers.enable({ apis: ["Date"], now: start + minutes * 60_000 });
+      try {
+        return await send(await presentPayment(shop.wallet, [credential], k1, { requestId }));
+      } finally {
+        mock.timers.reset();
+      }
+    };
+    assert.equal((await reattemptAt(6)).status, 200, "inside the window, with K1 revoked: collected");
+    assert.deepEqual(shop.merchant.calls, { verify: calls.verify + 1, settle: calls.settle + 1 });
+    const late = await reattemptAt(11);
+    assert.equal(late.status, 403);
+    assert.equal(((await late.json()) as { check: string }).check, "agent-key-current");
+    assert.deepEqual(shop.merchant.calls, { verify: calls.verify + 1, settle: calls.settle + 1 });
+  } finally {
+    await shop.merchant.close();
+  }
+});
+
+/** The checks each paid request ran, as `name ✔` / `name ✘`. */
+const ranChecks = (checks: CheckResult[][]): string[][] => checks.map((results) => results.map((r) => `${r.check} ${r.ok ? "✔" : "✘"}`));
+const ALL_PASS = CHECK_NAMES.map((c) => `${c} ✔`);
+
+async function buyFrom(shop: Awaited<ReturnType<typeof stubShop>>, purchaseId: string) {
+  const agent = createAgent({
+    wallet: shop.wallet,
+    agentId: AGENT_ID,
+    key: shop.key,
+    credentials: [await validCredential(shop.wallet)],
+    domain: DOMAIN,
+    gatewayUrl: shop.merchant.url,
+  });
+  return agent.buy(`${shop.merchant.url}${DATASET_PATH}`, purchaseId, { intervalMs: 10 });
+}
+
+test("a facilitator outage on a re-attempt does not end the purchase", async () => {
+  const stub = stubFacilitator({ pendingAttempts: 1 });
+  let settles = 0;
+  const shop = await stubShop(0, {
+    verify: stub.verify,
+    settle: async (body) => {
+      if (++settles === 2) throw new Error("connect ECONNREFUSED");
+      return stub.settle(body);
+    },
+  });
+  const logged = console.error;
+  console.error = () => {};
+  try {
+    const outcome = await buyFrom(shop, "order_through_outage");
+    assert.equal(outcome.attempts, 3);
+    assert.equal(outcome.response.status, 200);
+    assert.deepEqual(ranChecks(shop.checks), [ALL_PASS, ["bound-to-payment ✔"], ["bound-to-payment ✔"]]);
+  } finally {
+    console.error = logged;
+    await shop.merchant.close();
+  }
+});
+
+test("a settle answer that names no payment is not remembered: the re-attempt is checked in full", async () => {
+  const stub = stubFacilitator();
+  let settles = 0;
+  const shop = await stubShop(0, {
+    verify: stub.verify,
+    settle: async (body) =>
+      ++settles === 1
+        ? { success: false, transaction: "", network: SOURCE_NETWORK, errorReason: "settlement_pending" }
+        : stub.settle(body),
+  });
+  try {
+    const outcome = await buyFrom(shop, "order_unnamed_pending");
+    assert.equal(outcome.response.status, 200);
+    assert.deepEqual(ranChecks(shop.checks), [ALL_PASS, ALL_PASS]);
   } finally {
     await shop.merchant.close();
   }
