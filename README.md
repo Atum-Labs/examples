@@ -95,11 +95,14 @@ Each example is a standalone project with its own tests, but the repo root has a
 
 | Command | What it runs | Funds |
 | --- | --- | --- |
-| `npm run install:all` | `npm install` in all five apps | — |
-| `npm test` | Smoke tests for all five apps (alias for `test:smoke`) | None |
+| `npm run install:all` | `npm install` in all five apps and the demo | — |
+| `npm test` | `test:smoke`, then `test:demos` | None |
+| `npm run test:smoke` | Smoke tests for all five apps | None |
+| `npm run test:demos` | Typecheck and offline tests of the [bring-your-own-credential demo](demos/bring-your-own-credential) | None |
 | `npm run test:smoke:pending` | The same suites, with the stubs reporting settlement as still in flight — exercises the payer's re-attempt / wait path | None |
 | `npm run test:e2e` | Real, funded settlement for x402, MPP, and PGC against production-testnet | Real testnet funds (both chains) |
-| `npm run test:all` | Smoke, then the funded e2e | Real testnet funds |
+| `npm run test:e2e:partner-credentials` | The demo's real run and tamper modes against production-testnet | Real testnet funds (Tempo) |
+| `npm run test:all` | `npm test`, then both funded e2e runs | Real testnet funds |
 | `npm run typecheck` | `tsc --noEmit` across all five apps | — |
 
 ### Step 1 - Install
