@@ -6,17 +6,25 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
+    "start": "tsx src/main.ts",
+    "tamper": "tsx src/tamper.ts",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test src/*.test.ts"
   },
   "dependencies": {
     "@atumlabs/payment-gateway-client": "6.1.0-rc.1",
+    "@atumlabs/x402-atum-escrow": "0.6.0",
+    "@x402/core": "2.17.0",
+    "@x402/fetch": "2.17.0",
     "bs58": "6.0.0",
+    "dotenv": "16.6.1",
     "ethers": "6.17.0",
+    "express": "4.22.3",
     "jsonld": "8.3.3",
     "tweetnacl": "1.0.3"
   },
   "devDependencies": {
+    "@types/express": "4.17.25",
     "@types/jsonld": "1.5.15",
     "@types/node": "22.20.4",
     "tsx": "4.23.15",

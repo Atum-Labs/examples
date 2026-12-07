@@ -20,10 +20,12 @@ import { signAgentSignature, type AgentSignature } from "./agent-signature.js";
 import type { PresentedPaymentRequest } from "./checks.js";
 import { AgentDirectory, walletLinkMessage } from "./directory.js";
 import { atSecond, issueCredential, issuerContexts, type IssuedCredential } from "./issuer.js";
+import { AGENT_ID } from "./setup.js";
+
+export { AGENT_ID };
 
 export const DOMAIN = "did:web:testnet.atum.network";
 export const SOURCE_CHAIN = "eip155:42431";
-export const AGENT_ID = "agent_7f3c";
 const DAY_MS = 24 * 3600_000;
 
 export function paymentRequestFor(account: string): PresentedPaymentRequest {

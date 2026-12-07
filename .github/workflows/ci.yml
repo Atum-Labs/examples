@@ -51,7 +51,9 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: npm
-          cache-dependency-path: '*/package-lock.json'
+          cache-dependency-path: |
+            */package-lock.json
+            demos/*/package-lock.json
 
       # `npm ci` (not `npm install`) so a lock file that has drifted out of sync
       # with its package.json fails the build instead of being silently rewritten.

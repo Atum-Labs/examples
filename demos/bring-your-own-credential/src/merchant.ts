@@ -1,0 +1,364 @@
+/*
+ * Copyright (c) 2026 Atum Labs, Inc.
+ * SPDX-License-Identifier: MIT
+ */
+
+/**
+ * The merchant: an x402 server that sells a dataset. A paid request runs the credential checks
+ * first; any failure answers 403 and nothing is sent to Atum. Only a payment that passes every
+ * check goes on to the facilitator's /verify and /settle.
+ */
+
+import { createHash } from "node:crypto";
+import type { AddressInfo } from "node:net";
+import express, { type Request, type Response } from "express";
+import { decodeAgentSignature, AGENT_SIGNATURE_HEADER } from "./agent-signature.js";
+import { runChecks, type CheckName, type CheckResult, type PresentedPaymentRequest } from "./checks.js";
+import type { AgentDirectory } from "./directory.js";
+
+export const DATASET_PATH = "/dataset";
+
+// The merchant's business config: Tempo Moderato pathUSD in, 0.05 USDC out on Base Sepolia.
+export const SOURCE_NETWORK = "eip155:42431";
+export const SOURCE_ASSET = "0x20c0000000000000000000000000000000000000";
+export const DEST_NETWORK = "eip155:84532";
+export const DEST_ASSET = "0x036CbD53842c5426634e7929541eC2318f3dCF7e";
+export const FULFILLMENT_AMOUNT = "50000";
+// The payer's spend cap on the source chain: the fulfillment amount plus 3% for fees.
+const SOURCE_MAX_AMOUNT = ((BigInt(FULFILLMENT_AMOUNT) * 10300n) / 10000n).toString();
+// Bidding closes 3s after the agent builds the payment; attaching the presentation and the
+// merchant's checks take milliseconds of that.
+const QUOTE_DEADLINE_SECONDS = 3;
+const FULFILLMENT_DEADLINE_SECONDS = 120;
+
+const HEADER_PAYMENT_REQUIRED = "PAYMENT-REQUIRED";
+const HEADER_PAYMENT_RESPONSE = "PAYMENT-RESPONSE";
+const PAYMENT_IDENTIFIER = "payment-identifier";
+const SETTLEMENT_PENDING = "settlement_pending";
+
+const encodeHeader = (value: unknown): string => Buffer.from(JSON.stringify(value), "utf8").toString("base64");
+
+/** The corridor's contract addresses: Atum-network facts, read from the gateway in a real run. */
+export interface CorridorContracts {
+  escrow: string;
+  fulfillmentProxy: string;
+  reserver: string;
+  releaser: string;
+  fulfillmentVerifierEndpoint: string;
+}
+
+interface ChainDefaults {
+  escrow_contract: string;
+  fulfillment_proxy: string;
+  quote_selector: string;
+  fulfillment_verifier: { account: string; endpoint: string };
+}
+
+async function fetchDefaults(gatewayUrl: string, chainId: string): Promise<ChainDefaults> {
+  const res = await fetch(`${gatewayUrl}/v1/defaults?chain_id=${encodeURIComponent(chainId)}`);
+  if (!res.ok) throw new Error(`GET /v1/defaults for ${chainId} failed: ${res.status} ${res.statusText}`);
+  return (await res.json()) as ChainDefaults;
+}
+
+export async function corridorFromGateway(gatewayUrl: string): Promise<CorridorContracts> {
+  const [source, dest] = await Promise.all([
+    fetchDefaults(gatewayUrl, SOURCE_NETWORK),
+    fetchDefaults(gatewayUrl, DEST_NETWORK),
+  ]);
+  return {
+    escrow: source.escrow_contract,
+    fulfillmentProxy: dest.fulfillment_proxy,
+    reserver: source.quote_selector,
+    releaser: source.fulfillment_verifier.account,
+    fulfillmentVerifierEndpoint: source.fulfillment_verifier.endpoint,
+  };
+}
+
+/** Inert placeholders for a stub run; the stub facilitator never reads them. */
+export const STUB_CORRIDOR: CorridorContracts = {
+  escrow: "0x0000000000000000000000000000000000000001",
+  fulfillmentProxy: "0x0000000000000000000000000000000000000003",
+  reserver: "0x0000000000000000000000000000000000000004",
+  releaser: "0x0000000000000000000000000000000000000005",
+  fulfillmentVerifierEndpoint: "http://localhost:8080/veri-fill",
+};
+
+const STUB_TOKENS: Record<string, { symbol: string; address: string; decimals: number }> = {
+  [SOURCE_NETWORK]: { symbol: "pathUSD", address: SOURCE_ASSET, decimals: 6 },
+  [DEST_NETWORK]: { symbol: "USDC", address: DEST_ASSET, decimals: 6 },
+};
+
+export interface Offer {
+  scheme: "atum-escrow";
+  network: string;
+  asset: string;
+  payTo: string;
+  amount: string;
+  maxTimeoutSeconds: number;
+  extra: {
+    atum: {
+      destination: { network: string; asset: string; address: string };
+      fulfillmentAmount: string;
+      escrow: string;
+      fulfillmentProxy: string;
+      reserver: string;
+      releaser: string;
+      fulfillmentVerifierEndpoint: string;
+      quoteDeadlineSeconds: number;
+      fulfillmentDeadlineSeconds: number;
+    };
+    atumResource: string;
+  };
+}
+
+interface PaymentPayload {
+  x402Version: 2;
+  accepted: Offer;
+  payload: { paymentRequest?: unknown };
+  extensions?: Record<string, unknown>;
+}
+
+export interface FacilitatorRequest {
+  x402Version: 2;
+  paymentPayload: PaymentPayload;
+  paymentRequirements: Offer;
+}
+
+export interface VerifyResponse {
+  isValid: boolean;
+  invalidReason?: string;
+}
+
+export interface SettleResponse {
+  success: boolean;
+  transaction: string;
+  network: string;
+  errorReason?: string;
+  errorMessage?: string;
+  extensions?: { atum?: { paymentId?: string; state?: string; statusUrl?: string } };
+}
+
+/** /verify checks the payment without moving funds; /settle moves them. */
+export interface Facilitator {
+  verify(body: FacilitatorRequest): Promise<VerifyResponse>;
+  settle(body: FacilitatorRequest): Promise<SettleResponse>;
+}
+
+/** Atum's x402 facilitator. `baseUrl` ends in `/x402/v1`. */
+export function httpFacilitator(baseUrl: string): Facilitator {
+  const post = async <T>(operation: string, body: FacilitatorRequest): Promise<T> => {
+    const res = await fetch(`${baseUrl}/${operation}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) throw new Error(`/${operation} failed: ${res.status}`);
+    return (await res.json()) as T;
+  };
+  return { verify: (body) => post("verify", body), settle: (body) => post("settle", body) };
+}
+
+function purchaseOf(extensions: Record<string, unknown> | undefined): string {
+  const entry = extensions?.[PAYMENT_IDENTIFIER] as { info?: { id?: unknown } } | undefined;
+  return typeof entry?.info?.id === "string" ? entry.info.id : "(unnamed)";
+}
+
+/**
+ * Settles in-process with no gateway, chain or funds. The first `pendingAttempts` attempts at a
+ * purchase report it as still settling, as a slow cross-chain settlement does.
+ */
+export function stubFacilitator(options: { pendingAttempts?: number } = {}): Facilitator {
+  const attempts = new Map<string, number>();
+  return {
+    // Accepts whatever reaches it: in the demo, the merchant's own checks are what refuse a payment.
+    async verify(body) {
+      return body.paymentRequirements.extra.atumResource ? { isValid: true } : { isValid: false, invalidReason: "missing extra.atumResource" };
+    },
+    async settle(body) {
+      const purchase = purchaseOf(body.paymentPayload.extensions);
+      const paymentId = `pay_stub_${createHash("sha256").update(purchase).digest("hex").slice(0, 32)}`;
+      const attempt = (attempts.get(purchase) ?? 0) + 1;
+      attempts.set(purchase, attempt);
+      if (attempt <= (options.pendingAttempts ?? 0)) {
+        return {
+          success: false,
+          transaction: "",
+          network: SOURCE_NETWORK,
+          errorReason: SETTLEMENT_PENDING,
+          errorMessage: "the payment was accepted and is still settling",
+          extensions: { atum: { paymentId, state: "pending" } },
+        };
+      }
+      // Shaped like Atum's answer: a settled payment names its payout on the destination chain.
+      return {
+        success: true,
+        transaction: `0x${"22".repeat(32)}`,
+        network: DEST_NETWORK,
+        extensions: { atum: { paymentId, state: "completed" } },
+      };
+    },
+  };
+}
+
+const DATASET = {
+  status: "fulfilled",
+  dataset: { id: "ds_fx_rates_2026q4", title: "Stablecoin FX rates, Q4 2026", rows: 92_160, format: "text/csv" },
+};
+
+export interface MerchantOptions {
+  contracts: CorridorContracts;
+  /** Where the merchant is paid on the destination chain. */
+  destAddress: string;
+  facilitator: Facilitator;
+  directory: AgentDirectory;
+  /** The presentation domain the merchant expects, the same one Atum's environment checks. */
+  domain: string;
+  /** Answer the agent's corridor lookup itself. Only a stub run does: a real payer asks Atum. */
+  serveStubDefaults?: boolean;
+  /** Called with the checks run on each paid request. */
+  onChecked?: (results: CheckResult[]) => void;
+}
+
+export interface RunningMerchant {
+  url: string;
+  /** How many times the merchant has called the facilitator. */
+  readonly calls: { verify: number; settle: number };
+  close(): Promise<void>;
+}
+
+/** The body of a refusal: the check that failed and why. */
+export interface Refusal {
+  check: CheckName;
+  reason: string;
+}
+
+export async function startMerchant(options: MerchantOptions): Promise<RunningMerchant> {
+  const { contracts, facilitator, directory, domain } = options;
+  const calls = { verify: 0, settle: 0 };
+  const app = express();
+
+  if (options.serveStubDefaults) {
+    app.get("/v1/defaults", (req: Request, res: Response) => {
+      const chainId = String(req.query.chain_id);
+      const token = STUB_TOKENS[chainId];
+      if (!token) {
+        res.status(404).json({ error: "this stub serves only its own corridor's chains" });
+        return;
+      }
+      res.json({
+        chain_id: chainId,
+        escrow_contract: contracts.escrow,
+        quote_selector: contracts.reserver,
+        fulfillment_proxy: contracts.fulfillmentProxy,
+        fulfillment_verifier: { account: contracts.releaser, endpoint: contracts.fulfillmentVerifierEndpoint },
+        tokens: [token],
+      });
+    });
+  }
+
+  const offer: Offer = {
+    scheme: "atum-escrow",
+    network: SOURCE_NETWORK,
+    asset: SOURCE_ASSET,
+    payTo: contracts.escrow,
+    amount: SOURCE_MAX_AMOUNT,
+    maxTimeoutSeconds: 60,
+    extra: {
+      atum: {
+        destination: { network: DEST_NETWORK, asset: DEST_ASSET, address: options.destAddress },
+        fulfillmentAmount: FULFILLMENT_AMOUNT,
+        escrow: contracts.escrow,
+        fulfillmentProxy: contracts.fulfillmentProxy,
+        reserver: contracts.reserver,
+        releaser: contracts.releaser,
+        fulfillmentVerifierEndpoint: contracts.fulfillmentVerifierEndpoint,
+        quoteDeadlineSeconds: QUOTE_DEADLINE_SECONDS,
+        fulfillmentDeadlineSeconds: FULFILLMENT_DEADLINE_SECONDS,
+      },
+      atumResource: `GET ${DATASET_PATH}`,
+    },
+  };
+
+  app.get(DATASET_PATH, async (req: Request, res: Response) => {
+    const challenge = (error?: string) => ({
+      x402Version: 2,
+      resource: { url: `${req.protocol}://${req.get("host")}${req.originalUrl}`, description: "Stablecoin FX rates dataset" },
+      accepts: [offer],
+      extensions: { [PAYMENT_IDENTIFIER]: { info: { required: true } } },
+      ...(error !== undefined ? { error } : {}),
+    });
+    const askToPay = (error?: string) => {
+      const body = challenge(error);
+      res.status(402).set(HEADER_PAYMENT_REQUIRED, encodeHeader(body)).json(body);
+    };
+
+    const header = req.get("payment-signature");
+    if (!header) return askToPay();
+
+    let paymentPayload: PaymentPayload;
+    try {
+      paymentPayload = JSON.parse(Buffer.from(header, "base64").toString("utf8")) as PaymentPayload;
+    } catch {
+      res.status(400).json({ error: "PAYMENT-SIGNATURE is not base64-encoded JSON" });
+      return;
+    }
+    const paymentRequest = paymentPayload?.payload?.paymentRequest;
+    if (typeof paymentRequest !== "object" || paymentRequest === null) {
+      res.status(400).json({ error: "the payment carries no payment request" });
+      return;
+    }
+
+    // Before any money moves: every check must pass, or the payment never reaches Atum.
+    const results = await runChecks({
+      paymentRequest: paymentRequest as PresentedPaymentRequest,
+      agentSignature: decodeAgentSignature(req.get(AGENT_SIGNATURE_HEADER)),
+      now: new Date(),
+      domain,
+      directory,
+    });
+    options.onChecked?.(results);
+    const failed = results.find((result) => !result.ok);
+    if (failed) {
+      const refusal: Refusal = { check: failed.check, reason: failed.reason ?? "" };
+      res.status(403).json(refusal);
+      return;
+    }
+
+    const body: FacilitatorRequest = { x402Version: 2, paymentPayload, paymentRequirements: offer };
+    let verified: VerifyResponse;
+    try {
+      calls.verify++;
+      verified = await facilitator.verify(body);
+    } catch (err) {
+      res.status(502).json({ error: "facilitator /verify unreachable", detail: String(err) });
+      return;
+    }
+    if (!verified.isValid) return askToPay(verified.invalidReason ?? "the payment is not valid");
+
+    let settled: SettleResponse;
+    try {
+      calls.settle++;
+      settled = await facilitator.settle(body);
+    } catch (err) {
+      res.status(502).json({ error: "facilitator /settle unreachable", detail: String(err) });
+      return;
+    }
+    // Set on every outcome: the payer reads it to decide whether to re-attempt.
+    res.setHeader(HEADER_PAYMENT_RESPONSE, encodeHeader(settled));
+    if (!settled.success) return askToPay(settled.errorMessage ?? settled.errorReason ?? "not settled");
+    res.json(DATASET);
+  });
+
+  const server = app.listen(0);
+  await new Promise<void>((resolve, reject) => server.once("listening", resolve).once("error", reject));
+  const { port } = server.address() as AddressInfo;
+  return {
+    url: `http://localhost:${port}`,
+    calls,
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.closeAllConnections();
+        server.close(() => resolve());
+      }),
+  };
+}
