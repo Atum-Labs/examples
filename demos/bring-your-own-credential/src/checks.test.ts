@@ -93,7 +93,7 @@ const tampers: Array<{ name: string; failsAt: CheckName; reason: RegExp; send: (
   {
     name: "presentation bound to another payment",
     failsAt: "bound-to-payment",
-    reason: /challenge/i,
+    reason: /^the presentation is not bound to this payment by the paying wallet$/,
     send: async () => {
       const agent = await enrolledAgent(wallet);
       const other = await presentPayment(wallet, [await validCredential(wallet)], agent);
@@ -228,4 +228,60 @@ test("a presentation for another environment fails at bound-to-payment", async (
   const sent = await presentPayment(wallet, [await validCredential(wallet)], agent);
   const results = await runChecks({ ...sent, now: new Date(), domain: "did:web:other.example", directory: agent.directory });
   assert.deepEqual(verdicts(results), failsAt("bound-to-payment"));
+});
+
+test("a credential that is not valid yet fails at not-expired", async () => {
+  const agent = await enrolledAgent(wallet);
+  const vc = await issueCredential(holderOf(wallet), {
+    agentId: AGENT_ID,
+    issuanceDate: atSecond(Date.now() + DAY_MS),
+    expirationDate: atSecond(Date.now() + 90 * DAY_MS),
+  });
+  const sent = await presentPayment(wallet, [vc], agent);
+  const results = await runChecks({ ...sent, now: new Date(), domain: DOMAIN, directory: agent.directory });
+  assert.deepEqual(verdicts(results), failsAt("not-expired"));
+  assert.match(results.at(-1)!.reason!, /not valid before/);
+});
+
+test("a payment changed after the presentation was bound fails at bound-to-payment", async () => {
+  const agent = await enrolledAgent(wallet);
+  const sent = await presentPayment(wallet, [await validCredential(wallet)], agent);
+  const changed = { ...sent.paymentRequest, fulfillment_amount: "1" };
+  const results = await runChecks({ ...sent, paymentRequest: changed, now: new Date(), domain: DOMAIN, directory: agent.directory });
+  assert.deepEqual(verdicts(results), failsAt("bound-to-payment"));
+  assert.match(results.at(-1)!.detail!, /challenge/i);
+});
+
+test("an agent key the directory does not list is refused", async () => {
+  const agent = await enrolledAgent(wallet);
+  const sent = await presentPayment(wallet, [await validCredential(wallet)], { keyId: "K9", key: nacl.sign.keyPair() });
+  const results = await runChecks({ ...sent, now: new Date(), domain: DOMAIN, directory: agent.directory });
+  assert.deepEqual(verdicts(results), failsAt("agent-key-current"));
+  assert.match(results.at(-1)!.reason!, /K9 is not a key of agent_7f3c/);
+});
+
+test("a revoked key's status is reported only to a request it really signed", async () => {
+  const agent = await enrolledAgent(wallet);
+  agent.directory.revoke(AGENT_ID, "K1");
+  const other = await presentPayment(wallet, [await validCredential(wallet)], agent);
+  const sent = await presentPayment(wallet, [await validCredential(wallet)], agent, { agentSigned: other.requestHash });
+  const results = await runChecks({ ...sent, now: new Date(), domain: DOMAIN, directory: agent.directory });
+  assert.deepEqual(verdicts(results), failsAt("agent-key-current"));
+  assert.match(results.at(-1)!.reason!, /does not cover this payment/);
+});
+
+test("a refusal sends the payer a fixed reason and keeps the error for the merchant", async () => {
+  const agent = await enrolledAgent(wallet);
+  const sent = await presentPayment(wallet, [await validCredential(wallet)], agent);
+  const malformed = { ...sent.paymentRequest, source: { ...sent.paymentRequest.source, asset_identifier: 42 as unknown as string } };
+  const results = await runChecks({ ...sent, paymentRequest: malformed, now: new Date(), domain: DOMAIN, directory: agent.directory });
+  assert.deepEqual(verdicts(results), failsAt("about-payer"));
+  assert.equal(results.at(-1)!.reason, "the payment could not be checked");
+  assert.ok(results.at(-1)!.detail);
+
+  const other = await presentPayment(wallet, [await validCredential(wallet)], agent);
+  const unbound = await presentPayment(wallet, [await validCredential(wallet)], agent, { challenge: other.requestHash });
+  const refused = (await runChecks({ ...unbound, now: new Date(), domain: DOMAIN, directory: agent.directory })).at(-1)!;
+  assert.ok(!refused.reason!.includes(other.requestHash) && !refused.reason!.includes(unbound.requestHash));
+  assert.ok(refused.detail!.length > 0);
 });

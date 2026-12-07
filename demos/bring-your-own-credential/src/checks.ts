@@ -34,9 +34,16 @@ export const CHECK_NAMES: readonly CheckName[] = [
 export interface CheckResult {
   check: CheckName;
   ok: boolean;
-  /** Why the check failed; absent when it passed. */
+  /** Why the check failed, safe to send to the payer; absent when it passed. */
   reason?: string;
+  /** The underlying error, for the merchant's own logs; never sent to the payer. */
+  detail?: string;
 }
+
+/** A failed check: the reason for the payer, and the error behind it when there is one. */
+type Failure = string | { reason: string; detail: string };
+
+const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 /** The parts of an x402 payment's request the checks read. */
 export interface PresentedPaymentRequest {
@@ -56,7 +63,7 @@ export interface CheckInput {
 }
 
 // The presentation is built just before the payment is sent, and a re-attempt builds a new one.
-const MAX_PROOF_AGE_MS = 5 * 60_000;
+export const MAX_PROOF_AGE_MS = 5 * 60_000;
 
 /** Runs the checks in order and returns each one run, stopping at the first that fails. */
 export async function runChecks(input: CheckInput): Promise<CheckResult[]> {
@@ -69,7 +76,7 @@ export async function runChecks(input: CheckInput): Promise<CheckResult[]> {
   let requestHash: string | undefined;
 
   // Each returns why it failed, or undefined when it passed.
-  const checks: Record<CheckName, () => Promise<string | undefined>> = {
+  const checks: Record<CheckName, () => Promise<Failure | undefined>> = {
     "issuer-signature": async () => {
       const presented = (presentation as { verifiableCredential?: unknown } | undefined)?.verifiableCredential;
       if (!Array.isArray(presented)) return "the payment carries no presentation with credentials";
@@ -83,7 +90,11 @@ export async function runChecks(input: CheckInput): Promise<CheckResult[]> {
           extraCredentialContexts: issuerContexts(),
         });
       } catch (err) {
-        return `the issuer's signature does not verify (${(err as { reason?: string }).reason ?? (err as Error).message})`;
+        const code = (err as { reason?: unknown }).reason;
+        const reason = typeof code === "string" && /^[A-Za-z]+$/.test(code)
+          ? `the issuer's signature does not verify (${code})`
+          : "the issuer's signature does not verify";
+        return { reason, detail: messageOf(err) };
       }
       credential = vc;
       return undefined;
@@ -116,7 +127,7 @@ export async function runChecks(input: CheckInput): Promise<CheckResult[]> {
           maxProofAgeMs: MAX_PROOF_AGE_MS,
         });
       } catch (err) {
-        return `the presentation is not bound to this payment by the paying wallet (${(err as Error).message})`;
+        return { reason: "the presentation is not bound to this payment by the paying wallet", detail: messageOf(err) };
       }
       return undefined;
     },
@@ -150,14 +161,18 @@ export async function runChecks(input: CheckInput): Promise<CheckResult[]> {
 
   const results: CheckResult[] = [];
   for (const check of CHECK_NAMES) {
-    let reason: string | undefined;
+    let failure: Failure | undefined;
     try {
-      reason = await checks[check]();
+      failure = await checks[check]();
     } catch (err) {
-      reason = (err as Error).message;
+      failure = { reason: "the payment could not be checked", detail: messageOf(err) };
     }
-    results.push(reason === undefined ? { check, ok: true } : { check, ok: false, reason });
-    if (reason !== undefined) break;
+    if (failure === undefined) {
+      results.push({ check, ok: true });
+      continue;
+    }
+    results.push(typeof failure === "string" ? { check, ok: false, reason: failure } : { check, ok: false, ...failure });
+    break;
   }
   return results;
 }

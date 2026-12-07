@@ -65,6 +65,8 @@ A payment, step by step (these are the steps `npm start` prints):
 
 The issuer's key and every JSON-LD context are local, so no check fetches anything.
 
+After the checks, the merchant serves each payment request once. It remembers the request hash of every payment it sends to Atum, and answers a copy of one with `409`, without calling Atum. Atum would not charge a copy twice, but without this the merchant would deliver twice. An honest re-attempt is a new payment request with a new hash (see [Settlement outcomes](#settlement-outcomes)), so it is not affected. The merchant forgets a hash after five minutes, because by then a copy fails `bound-to-payment`.
+
 ## Prerequisites
 
 - Node.js 22+
@@ -120,7 +122,7 @@ npm run tamper               # every mode
 npm run tamper -- expired    # one mode
 ```
 
-`npm run tamper` shows that a bad credential never gets paid. For each mode it builds a payment that is valid except for one thing, pays the merchant once, and expects a `403` at exactly the check that covers that thing, with no call to Atum. It exits non-zero if any mode is refused elsewhere, or not at all.
+`npm run tamper` shows that a bad credential never gets paid. For each mode it builds a payment that is valid except for one thing, pays the merchant once, and expects a `403` at exactly the check that covers that thing, before the merchant calls Atum's `/verify` or `/settle`. It exits non-zero if any mode is refused elsewhere, or not at all.
 
 | Mode | What is wrong | Refused at |
 | --- | --- | --- |
@@ -170,7 +172,7 @@ Settling through https://payment-gw.production-testnet.atum.xyz · presentation 
      Base Sepolia payout:  https://sepolia.basescan.org/tx/0x…
 ```
 
-It exits non-zero unless the settlement names the payment id and both transactions. To verify them on-chain, see [Settlement proof](../../docs/settlement-proof.md#independent-verification).
+It exits non-zero unless Atum names the payment and both of its transactions: the payout from the settlement, the deposit from the payment's status. To verify them on-chain, see [Settlement proof](../../docs/settlement-proof.md#independent-verification).
 
 **`npm run tamper`** runs every mode against the same real merchant. Nothing is paid: the merchant refuses before it calls Atum, and the agent skips the token approval.
 
@@ -213,6 +215,7 @@ For **mainnet** (where authorized by Atum), point `GATEWAY_URL` and `PRESENTATIO
 - **The issuer publishes its key.** The merchant resolves the issuer's DID to its current key from a source it trusts, instead of a key generated per run.
 - **The directory is a service** the merchant trusts to answer which keys are current for an agent ID. The merchant still verifies the wallet link itself, as [`src/checks.ts`](src/checks.ts) does.
 - **Every check stays ahead of `/verify` and `/settle`,** so a refused payment never reaches Atum.
+- **The served request hashes live in a store** every merchant instance shares, so a copy sent to another instance or after a restart is still refused.
 
 ## Testing
 
@@ -223,7 +226,7 @@ npm test
 
 `npm test` is offline. It pins the issuer's signature against the SDK's checker, runs the checks against a valid payment and each tamper mode, drives the agent against the merchant (including re-attempts while a payment settles), and runs `npm start` and `npm run tamper` in stub mode.
 
-From the repo root, `npm run test:demos` runs the same, and `npm run test:e2e:partner-credentials` runs `npm start` and `npm run tamper` for real (export `PRIVATE_KEY` and `DEST_ADDRESS` first; it moves real testnet funds).
+From the repo root, `npm run test:demos` runs the same, and `npm run test:e2e:demos` runs `npm start` and `npm run tamper` for real (export `PRIVATE_KEY` and `DEST_ADDRESS` first; it moves real testnet funds).
 
 ## Settlement outcomes
 

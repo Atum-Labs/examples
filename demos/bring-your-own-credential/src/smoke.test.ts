@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: MIT
  */
 
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
@@ -20,7 +20,7 @@ import {
   type SignedDeclaration,
 } from "@atumlabs/payment-gateway-client/signing";
 import { createAgent, type SentPayment } from "./agent.js";
-import { AGENT_SIGNATURE_HEADER, decodeAgentSignature, verifyAgentSignature } from "./agent-signature.js";
+import { AGENT_SIGNATURE_HEADER, decodeAgentSignature, encodeAgentSignature, verifyAgentSignature } from "./agent-signature.js";
 import type { CheckResult } from "./checks.js";
 import { AgentDirectory } from "./directory.js";
 import { issuerContexts } from "./issuer.js";
@@ -35,11 +35,12 @@ import {
   httpFacilitator,
   startMerchant,
   stubFacilitator,
+  type Facilitator,
   type FacilitatorRequest,
 } from "./merchant.js";
 import { AGENT_ID, enrolAgent, settingsFromEnv } from "./setup.js";
 import { TAMPERS, TAMPER_MODES, runTamper } from "./tampers.js";
-import { DOMAIN, randomWallet, validCredential } from "./testing.js";
+import { DOMAIN, enrolledAgent, presentPayment, randomWallet, validCredential } from "./testing.js";
 
 const TSX = fileURLToPath(new URL("../node_modules/.bin/tsx", import.meta.url));
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -446,5 +447,124 @@ test("npm start (real mode, fake gateway) prints the payment id, status link and
     gateway.server.close();
     rpc.server.closeAllConnections();
     rpc.server.close();
+  }
+});
+
+/** A merchant over `facilitator`, and the headers of a payment that passes every check. */
+async function shopWith(facilitator: Facilitator) {
+  const wallet = randomWallet();
+  const agent = await enrolledAgent(wallet);
+  const merchant = await startMerchant({
+    contracts: STUB_CORRIDOR,
+    destAddress: "0x000000000000000000000000000000000000dEaD",
+    facilitator,
+    directory: agent.directory,
+    domain: DOMAIN,
+  });
+  const sent = await presentPayment(wallet, [await validCredential(wallet)], agent);
+  const headers = {
+    "payment-signature": Buffer.from(JSON.stringify({ x402Version: 2, payload: { paymentRequest: sent.paymentRequest } })).toString("base64"),
+    [AGENT_SIGNATURE_HEADER]: encodeAgentSignature(sent.agentSignature),
+  };
+  return { merchant, headers, url: `${merchant.url}${DATASET_PATH}` };
+}
+
+const never: Facilitator = {
+  verify: async () => assert.fail("/verify must not be called"),
+  settle: async () => assert.fail("/settle must not be called"),
+};
+
+test("the merchant answers 400 to an unreadable payment, and calls no facilitator", async () => {
+  const { merchant, url } = await shopWith(never);
+  try {
+    const garbled = await fetch(url, { headers: { "payment-signature": "%%%" } });
+    assert.equal(garbled.status, 400);
+    const empty = await fetch(url, { headers: { "payment-signature": Buffer.from(JSON.stringify({ payload: {} })).toString("base64") } });
+    assert.equal(empty.status, 400);
+    assert.deepEqual(merchant.calls, { verify: 0, settle: 0 });
+  } finally {
+    await merchant.close();
+  }
+});
+
+test("a payment /verify finds invalid is answered 402 and never settled", async () => {
+  const { merchant, headers, url } = await shopWith({
+    verify: async () => ({ isValid: false, invalidReason: "insufficient_allowance" }),
+    settle: never.settle,
+  });
+  try {
+    const res = await fetch(url, { headers });
+    assert.equal(res.status, 402);
+    assert.equal(((await res.json()) as { error?: string }).error, "insufficient_allowance");
+    assert.deepEqual(merchant.calls, { verify: 1, settle: 0 });
+  } finally {
+    await merchant.close();
+  }
+});
+
+for (const failing of ["verify", "settle"] as const) {
+  test(`a facilitator /${failing} that fails is answered 502, without its error`, async () => {
+    const secret = "upstream said: connect ECONNREFUSED 10.0.0.7:8443";
+    const { merchant, headers, url } = await shopWith({
+      verify: async () => {
+        if (failing === "verify") throw new Error(secret);
+        return { isValid: true };
+      },
+      settle: async () => {
+        throw new Error(secret);
+      },
+    });
+    const logged = console.error;
+    console.error = () => {};
+    try {
+      const res = await fetch(url, { headers });
+      assert.equal(res.status, 502);
+      const body = await res.text();
+      assert.match(body, new RegExp(`/${failing} unreachable`));
+      assert.ok(!body.includes("ECONNREFUSED"), body);
+      assert.equal(res.headers.get("payment-response"), null);
+    } finally {
+      console.error = logged;
+      await merchant.close();
+    }
+  });
+}
+
+test("a copy of a paid request is refused with 409 and never reaches Atum again", async () => {
+  const { merchant, headers, url } = await shopWith(stubFacilitator());
+  try {
+    assert.equal((await fetch(url, { headers })).status, 200);
+    assert.deepEqual(merchant.calls, { verify: 1, settle: 1 });
+
+    mock.timers.enable({ apis: ["Date"], now: Date.now() + 4 * 60_000 });
+    try {
+      const replay = await fetch(url, { headers });
+      assert.equal(replay.status, 409);
+      assert.equal(replay.headers.get("payment-response"), null);
+    } finally {
+      mock.timers.reset();
+    }
+    assert.deepEqual(merchant.calls, { verify: 1, settle: 1 });
+  } finally {
+    await merchant.close();
+  }
+});
+
+test("two copies of one payment sent at once: one is served, the other refused", async () => {
+  const stub = stubFacilitator();
+  // A slow /verify keeps the first copy in flight while the second arrives.
+  const { merchant, headers, url } = await shopWith({
+    verify: async (body) => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return stub.verify(body);
+    },
+    settle: stub.settle,
+  });
+  try {
+    const statuses = (await Promise.all([fetch(url, { headers }), fetch(url, { headers })])).map((r) => r.status);
+    assert.deepEqual(statuses.sort(), [200, 409]);
+    assert.deepEqual(merchant.calls, { verify: 1, settle: 1 });
+  } finally {
+    await merchant.close();
   }
 });

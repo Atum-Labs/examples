@@ -12,8 +12,9 @@
 import { createHash } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import express, { type Request, type Response } from "express";
+import { computeRequestHash, type DeclarationRequest } from "@atumlabs/payment-gateway-client/signing";
 import { decodeAgentSignature, AGENT_SIGNATURE_HEADER } from "./agent-signature.js";
-import { runChecks, type CheckName, type CheckResult, type PresentedPaymentRequest } from "./checks.js";
+import { MAX_PROOF_AGE_MS, runChecks, type CheckName, type CheckResult, type PresentedPaymentRequest } from "./checks.js";
 import type { AgentDirectory } from "./directory.js";
 
 export const DATASET_PATH = "/dataset";
@@ -249,6 +250,8 @@ export interface Refusal {
 export async function startMerchant(options: MerchantOptions): Promise<RunningMerchant> {
   const { contracts, facilitator, directory, domain } = options;
   const calls = { verify: 0, settle: 0 };
+  // Request hashes already sent to Atum, with when. Past MAX_PROOF_AGE_MS a replay fails bound-to-payment anyway.
+  const presented = new Map<string, number>();
   const app = express();
 
   if (options.serveStubDefaults) {
@@ -338,13 +341,27 @@ export async function startMerchant(options: MerchantOptions): Promise<RunningMe
       return;
     }
 
+    // A copy of a payment that already reached Atum is not served again; an honest re-attempt is a new payment request.
+    const requestHash = await computeRequestHash(paymentRequest as unknown as DeclarationRequest);
+    const at = Date.now();
+    for (const [hash, seen] of presented) {
+      if (at - seen <= MAX_PROOF_AGE_MS) break;
+      presented.delete(hash);
+    }
+    if (presented.has(requestHash)) {
+      res.status(409).json({ error: "this payment was already presented" });
+      return;
+    }
+    presented.set(requestHash, at);
+
     const body: FacilitatorRequest = { x402Version: 2, paymentPayload, paymentRequirements: offer };
     let verified: VerifyResponse;
     try {
       calls.verify++;
       verified = await facilitator.verify(body);
     } catch (err) {
-      res.status(502).json({ error: "facilitator /verify unreachable", detail: String(err) });
+      console.error(`facilitator /verify failed: ${String(err)}`);
+      res.status(502).json({ error: "facilitator /verify unreachable" });
       return;
     }
     if (!verified.isValid) return askToPay(verified.invalidReason ?? "the payment is not valid");
@@ -354,10 +371,11 @@ export async function startMerchant(options: MerchantOptions): Promise<RunningMe
       calls.settle++;
       settled = await facilitator.settle(body);
     } catch (err) {
-      res.status(502).json({ error: "facilitator /settle unreachable", detail: String(err) });
+      console.error(`facilitator /settle failed: ${String(err)}`);
+      res.status(502).json({ error: "facilitator /settle unreachable" });
       return;
     }
-    // Set on every outcome: the payer reads it to decide whether to re-attempt.
+    // Set on every settle answer: the payer reads it to decide whether to re-attempt.
     res.setHeader(HEADER_PAYMENT_RESPONSE, encodeHeader(settled));
     if (!settled.success) return askToPay(settled.errorMessage ?? settled.errorReason ?? "not settled");
     res.json(DATASET);

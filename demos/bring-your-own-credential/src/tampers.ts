@@ -117,7 +117,7 @@ export interface TamperOutcome {
   mode: TamperMode;
   status: number;
   refusal: Partial<Refusal>;
-  /** Facilitator calls the merchant made for this payment: always zero when it refused. */
+  /** Facilitator calls the merchant made for this payment: zero when its checks refused it. */
   facilitatorCalls: number;
   /** Refused with 403 at exactly the expected check, and nothing sent to Atum. */
   asExpected: boolean;
