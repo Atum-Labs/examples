@@ -4,7 +4,7 @@ An example client that programmatically prepares, signs, and submits a payment t
 
 There is no paired merchant. PGC is the direct gateway path (`prepare` → sign → submit → collect) — not an HTTP-gated `402` resource.
 
-> Licensed under MIT — see the [root LICENSE](../LICENSE). The packages, gateway, chains, assets, and corridors shown here are testnet defaults. Atum makes no promise of support, maintenance, compatibility, or production availability.
+> Licensed under MIT — see the [root LICENSE](../../LICENSE). The packages, gateway, chains, assets, and corridors shown here are testnet defaults. Atum makes no promise of support, maintenance, compatibility, or production availability.
 
 ## How it works
 

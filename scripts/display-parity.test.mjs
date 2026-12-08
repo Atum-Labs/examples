@@ -12,11 +12,11 @@ import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const COPIES = [
-  "mpp-make-payments/src/display.ts",
-  "mpp-accept-payments/src/display.ts",
-  "x402-make-payments/src/display.ts",
-  "x402-accept-payments/src/display.ts",
-  "pgc-make-payments/src/display.ts",
+  "jobs/mpp-make-payments/src/display.ts",
+  "jobs/mpp-accept-payments/src/display.ts",
+  "jobs/x402-make-payments/src/display.ts",
+  "jobs/x402-accept-payments/src/display.ts",
+  "jobs/pgc-make-payments/src/display.ts",
 ];
 
 test("the five display.ts copies are identical", () => {
