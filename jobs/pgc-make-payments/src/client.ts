@@ -18,11 +18,13 @@ import {
   isTerminalStatus,
   assetChainId,
   defaultGateway,
+  type PaymentRequest,
   type PaymentTransactions,
 } from "@atumlabs/payment-gateway-client";
 import {
   SessionTokenError,
   createSessionTokenSource,
+  signDeclaration,
   signerFromEthersWallet,
 } from "@atumlabs/payment-gateway-client/signing";
 import { collectPayment } from "./purchase.js";
@@ -206,6 +208,25 @@ function sessionTokens(stubAuth: StubAuth | undefined) {
   });
 }
 
+/**
+ * Signs the payment request as a document, by the wallet the session is for: a Data Integrity
+ * proof whose verificationMethod is the wallet's did:pkh on the source chain.
+ *
+ * A session names a wallet, not a payment. The gateway ties the two together through the
+ * request's signer, the wallet its proof recovers to, which must be the session's. An unsigned
+ * request has no signer, so nothing ties it to the session.
+ *
+ * The proof covers sender_auth's signatures, so it is made after them, over the request as it is
+ * sent: a member changed afterwards would no longer verify.
+ */
+async function signedByWallet(request: PaymentRequest): Promise<PaymentRequest> {
+  const [namespace, reference] = SOURCE_NETWORK.split(":");
+  if (namespace !== "eip155" || !/^[0-9]+$/.test(reference ?? "")) {
+    throw new Error(`a session run signs the payment request with an EVM wallet, but SOURCE_NETWORK is ${SOURCE_NETWORK}`);
+  }
+  return signDeclaration(request, signerFromEthersWallet(wallet), { chainId: Number(reference) });
+}
+
 async function main(): Promise<void> {
   const stub = USE_STUB_GATEWAY
     ? await startStubGateway({
@@ -262,9 +283,15 @@ async function main(): Promise<void> {
     });
     await signPaymentRequest(paymentRequest, signer);
 
+    // In session mode the wallet also signs the request itself, last, so the proof covers the
+    // request exactly as it is submitted. Its signer becomes part of the payment's identity at
+    // the gateway, beside the request id, so resume a payment in the mode it was started in.
+    const requestBody = session ? await signedByWallet(paymentRequest) : paymentRequest;
+    if (session) line("🔏", `Payment request signed by ${depositor}, the session's wallet`);
+
     let submitted;
     try {
-      submitted = await client.payments.submitPayment({ requestBody: paymentRequest });
+      submitted = await client.payments.submitPayment({ requestBody });
     } catch (error) {
       // A thrown error does not mean no payment was created — a request that
       // timed out may still have been accepted. The request_id is the handle

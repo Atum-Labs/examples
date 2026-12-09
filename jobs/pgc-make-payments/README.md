@@ -193,7 +193,7 @@ npx approve-permit2 "$SENDER" "$SOURCE" --rpc-url https://sepolia.base.org
 npm test
 ```
 
-Hermetic: the full prepare → sign → submit → collect flow runs against the in-process stub — no gateway, no funds, no key required. The session-token cases run against an in-process authorization service as well, and check what each gateway call carried.
+Hermetic: the full prepare → sign → submit → collect flow runs against the in-process stub — no gateway, no funds, no key required. The session-token cases run against an in-process authorization service as well. They check what each gateway call carried, and that the submitted request's document proof verifies and recovers to the payer's wallet.
 
 ## Going to testnet / mainnet
 
@@ -227,6 +227,17 @@ const client = new PaymentGatewayClient({ BASE: gatewayUrl, session });
 ```
 
 **The token is bound to a key the session holds** (DPoP, RFC 9449), so a copy of it is of no use without that key. Every call carries `Authorization: DPoP <token>` and a fresh `DPoP` proof for that call's method and URL. Where the authorization service doesn't bind tokens, the token is sent as `Bearer`. Use your environment's gateway URL as `BASE`: a proof names the URL it was made for.
+
+**The wallet also signs the payment request.** A session names a wallet, not a payment. The gateway ties the two together through the request's signer: the request carries a document proof (`signDeclaration` from `@atumlabs/payment-gateway-client/signing`), and the wallet it recovers to must be the session's. An unsigned request has no signer, so nothing ties it to the session. In session mode the client signs the request with the same wallet, after `signPaymentRequest`: the proof covers `sender_auth`'s signatures, so it is made over the request exactly as it is submitted. The run prints `🔏  Payment request signed by 0x…, the session's wallet`.
+
+```ts
+await signPaymentRequest(paymentRequest, createSenderSigner(/* ... */)); // authorizes the transfer
+// Attests the document. chainId is the source chain's: the proof names did:pkh:eip155:84532:<wallet>.
+const requestBody = await signDeclaration(paymentRequest, signerFromEthersWallet(wallet), { chainId: 84532 });
+await client.payments.submitPayment({ requestBody });
+```
+
+The gateway counts a request's signer as part of the payment's identity, beside its `request_id`. Resume an interrupted payment (`REQUEST_ID=…`) with the same `USE_SESSION_TOKEN` setting it started with: the same id signed and unsigned does not name the same payment.
 
 **A stub run** needs nothing more: `USE_SESSION_TOKEN=true npm run pay` uses an in-process authorization service and a stub credential for the throwaway wallet. The stub binds the token as the real service does, and the run ends by saying how many gateway calls carried it with a proof. Add `STUB_AUTH_REFUSE=true` to see a payment go ahead without one.
 
