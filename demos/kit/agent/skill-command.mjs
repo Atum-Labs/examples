@@ -42,8 +42,18 @@ export function stepLine(step, { runDir, paymentId } = {}) {
  * out, so an unknown error only says to try again.
  */
 function stepForThrow(err, command) {
+  // A host the agent's sandbox may not reach doesn't answer a retry either. Before a payment exists
+  // nothing is at stake, so balance and preview hand it to the user instead of looping.
+  if (isUnreachable(err) && (command === 'balance' || command === 'preview')) return 'fix-setup';
   const known = { setup: 'fix-setup', merchant: 'cannot-pay', busy: 'retry-in-a-minute', 'wallet-admin': 'tell-wallet-admin' }[err.reason];
   return known ?? (command === 'buy' || command === 'preview' ? 'buy-again-ok' : 'retry-in-a-minute');
+}
+
+const NETWORK_CODES = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ECONNRESET', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET']);
+
+/** Whether a thrown error is a request that never reached its host. */
+export function isUnreachable(err) {
+  return Boolean(err?.unreachable) || err?.message === 'fetch failed' || NETWORK_CODES.has(err?.cause?.code);
 }
 
 const paymentIdOf = (events) => events.find((e) => e.event === 'payment')?.paymentId;
@@ -90,6 +100,7 @@ export function runDirProblem(dir, runsDir) {
  *   runsDir(settings)             where the run records are
  *   purchaseConfig(settings, env, command)  the purchase flow's cfg (atum/purchase.mjs)
  *   walletReport(settings)        async { heading, lines, problems }: the wallet as balance shows it
+ *   hosts(settings)               optional: the hosts the skill reaches, named when a request doesn't get through
  */
 export function skillCommand(stack) {
   /**
@@ -199,6 +210,7 @@ export function skillCommand(stack) {
       return result.code;
     } catch (err) {
       out(cleanLine(err.message, 600));
+      if (isUnreachable(err) && !err.unreachable && stack.hosts) out(`a request didn't reach its host: allow network access to ${stack.hosts(settings).join(', ')} and the merchant's host`);
       out(stepLine(stepForThrow(err, command), { runDir: err.runDir }));
       return 2;
     }

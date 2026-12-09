@@ -18,7 +18,7 @@ import { getAddress } from 'ethers';
 import { skillCommand, stepLine, STEPS, COMMANDS, runDirProblem } from '../kit/agent/skill-command.mjs';
 import { httpsOrLoopback } from '../kit/text.mjs';
 import { privyWallet } from '../kit/wallets/privy/privy-wallet.mjs';
-import { FULFILLMENT_PROXY, SOURCE, purchaseConfig, walletAdmin } from './stack.mjs';
+import { FULFILLMENT_PROXY, SOURCE, DESTINATION, purchaseConfig, walletAdmin } from './stack.mjs';
 
 export { stepLine, STEPS, COMMANDS, runDirProblem, httpsOrLoopback, FULFILLMENT_PROXY };
 
@@ -65,6 +65,17 @@ export function settingsProblems(settings, { skillDir = HERE } = {}) {
   return problems;
 }
 
+/** The hosts atum-pay reaches with `settings`, besides the merchant: the agent's sandbox must allow each. */
+export function hosts(settings) {
+  const urls = [
+    settings.GATEWAY_URL,
+    settings.PRIVY_API_URL ?? 'https://api.privy.io',
+    settings.ARBITRUM_RPC_URL ?? SOURCE.defaultRpc,
+    ...(settings.BASE_RPC_URLS ? String(settings.BASE_RPC_URLS).split(',') : DESTINATION.defaultRpcs),
+  ];
+  return [...new Set(urls.filter(httpsOrLoopback).map((url) => new URL(url).host))];
+}
+
 // The keys the purchase flow, wallet-admin and the Privy signer read from their config, which atum-pay
 // fills from config.json alone.
 const CONFIG_KEYS = [
@@ -106,6 +117,7 @@ export const { main } = skillCommand({
   envProblems,
   buyProblems: (env) => [surrogateProblem(env.PRIVY_AUTHORIZATION)].filter(Boolean),
   runsDir: (settings) => settings.PAY_X402_RUNS,
+  hosts,
   // The purchase flow's config, from config.json alone; buy adds the surrogate it signs with.
   purchaseConfig: (settings, env, command) =>
     purchaseConfig({ ...settings, ...(command === 'buy' ? { PRIVY_AUTHORIZATION: env.PRIVY_AUTHORIZATION } : {}) }, { wallet: privyWallet }),

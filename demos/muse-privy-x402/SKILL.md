@@ -111,7 +111,9 @@ A purchase was left unfinished. Run `node atum-pay.mjs status <run-dir>` before 
 
 ### `next: retry-in-a-minute`
 
-Something didn't answer. Wait a minute and run the same command again.
+Something didn't answer. Wait a minute and run the same command again, at most twice. If it still
+ends on `next: retry-in-a-minute`, stop: tell the user what the output says and that the same command
+can run again later. Never buy again in the meantime.
 
 ### `next: cannot-pay`
 
@@ -121,7 +123,9 @@ or a payment method Atum doesn't use). Tell the user. Another URL is fine.
 ### `next: fix-setup`
 
 The setup needs fixing: tell the user what the output says. A refused Privy credential usually means
-the surrogate is stale: fetch a fresh one and run the same command. Never edit config.json or set
+the surrogate is stale: fetch a fresh one and run the same command. A host the output says it couldn't
+reach needs the user's network approval: ask them to allow it with Always, then run the same command
+once. Never edit config.json or set
 other environment variables to work around it.
 
 ### `next: tell-wallet-admin <payment-id or run-dir>`

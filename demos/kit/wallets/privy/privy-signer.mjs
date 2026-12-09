@@ -126,6 +126,8 @@ export function privyEnv(env) {
     if (!env[name]) throw new Error(`${name} is not set`);
   }
   if (!env.PRIVY_AUTHORIZATION && !env.PRIVY_APP_SECRET) throw new Error('PRIVY_APP_SECRET is not set');
+  // PRIVY_AUTHORIZATION wins when both are set, so a stale one left in a shell would silently replace the secret.
+  if (env.PRIVY_AUTHORIZATION && env.PRIVY_APP_SECRET) throw new Error('PRIVY_AUTHORIZATION and PRIVY_APP_SECRET are both set: unset PRIVY_AUTHORIZATION to use the app secret');
   const apiUrl = env.PRIVY_API_URL ?? 'https://api.privy.io';
   if (!/^https:\/\//.test(apiUrl) && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/.test(apiUrl)) {
     throw new Error('PRIVY_API_URL must be https (or http on 127.0.0.1 / localhost)');

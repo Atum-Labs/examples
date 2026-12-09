@@ -13,13 +13,13 @@ import path from 'node:path';
 import { readFileSync, writeFileSync, mkdirSync, realpathSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { bundle as museBundle } from '../kit/agents/muse/muse-bundle.mjs';
-import { settingsProblems } from './atum-pay.mjs';
+import { settingsProblems, hosts } from './atum-pay.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 /** The install of the atum-pay skill with `settings` as its config.json; `opts` as the kit's bundle takes them. */
 export function bundle(settings, opts) {
-  return museBundle(settings, { name: 'atum-pay', entry: 'atum-pay.mjs', settingsProblems, secrets: ['PRIVY_AUTHORIZATION'], ...opts });
+  return museBundle(settings, { name: 'atum-pay', entry: 'atum-pay.mjs', settingsProblems, secrets: ['PRIVY_AUTHORIZATION'], hosts: hosts(settings), ...opts });
 }
 
 // import.meta.url has its symlinks resolved and process.argv[1] doesn't: compare the real paths.

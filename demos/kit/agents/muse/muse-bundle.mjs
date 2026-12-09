@@ -248,7 +248,7 @@ const LIMIT = 25_000;
  * the demo's folder; `entry` is the command the skill runs (its imports are followed and flattened);
  * `settingsProblems` and `secrets` are what configFile refuses.
  */
-export function bundle(settings, { name, entry, settingsProblems, secrets = [], read, dir = skillDirFor(name), uploads = UPLOADS, limit = LIMIT }) {
+export function bundle(settings, { name, entry, settingsProblems, secrets = [], hosts = [], read, dir = skillDirFor(name), uploads = UPLOADS, limit = LIMIT }) {
   const files = { ...productionManifest(read('package.json'), read('package-lock.json')), '.npmrc': read('.npmrc'), 'SKILL.md': read('SKILL.md'), 'skill.yaml': skillYaml(read('SKILL.md')), 'config.json': configFile(settings, { settingsProblems, secrets, skillDir: dir }) };
   Object.assign(files, flatModules(importClosure(entry, read), read));
   // Checks the installed files against this bundle's sums before npm or the skill runs: a failed or
@@ -262,7 +262,10 @@ export function bundle(settings, { name, entry, settingsProblems, secrets = [], 
     'npm ci --omit=dev --ignore-scripts',
     `node ${entry} balance`,
   ].join('\n');
-  const finish = `Last step for the ${name} skill. Run this in your terminal, then register ${dir} as a custom skill named "${name}" if it isn't one already, and show me the output.
+  // Muse asks the user to approve each host on its first request. A request made inside the install
+  // script can fail without that prompt, so the message asks for every host before anything runs.
+  const network = `It reaches registry.npmjs.org (for npm ci)${hosts.length ? `, ${hosts.join(', ')}` : ''} and the host of each URL it buys from. Before you run anything, ask me to approve network access to each of these hosts; I'll choose Always.`;
+  const finish = `Last step for the ${name} skill. ${network} Run this in your terminal, then register ${dir} as a custom skill named "${name}" if it isn't one already, and show me the output.
 
 \`\`\`bash
 ${finishScript}
@@ -272,7 +275,7 @@ ${finishScript}
   const upload = {
     name: archive.name,
     archive: archive.archive,
-    message: `Attached is ${archive.name}, the ${name} skill. Run this shell script exactly as written in your terminal: it finds the attachment by its sha256, installs it into ${dir} (checking every file), then runs npm ci and the skill's balance. Register ${dir} as a custom skill named "${name}" if it isn't one already, and show me the output.
+    message: `Attached is ${archive.name}, the ${name} skill. ${network} Then run this shell script exactly as written in your terminal: it finds the attachment by its sha256, installs it into ${dir} (checking every file against its sha256 sum, running no package's install scripts), then runs npm ci and the skill's balance. Register ${dir} as a custom skill named "${name}" if it isn't one already, and show me the output.
 
 \`\`\`bash
 ${archive.script}

@@ -280,6 +280,15 @@ test('status with the gateway unreachable says retry, not buy again', async () =
   assert.equal(last, 'next: retry-in-a-minute');
 });
 
+// A host the agent's sandbox blocks fails every retry the same way: balance names it and hands it to the user.
+test('balance with the Arbitrum RPC unreachable says fix the setup, naming the host, not retry', async () => {
+  const { configPath } = writeConfig({ ARBITRUM_RPC_URL: 'http://127.0.0.1:9' });
+  const { code, last, lines } = await run(['balance'], { env: {}, configPath });
+  assert.equal(code, 2);
+  assert.equal(last, 'next: fix-setup');
+  assert.match(lines.join('\n'), /couldn't reach the Arbitrum RPC at 127\.0\.0\.1:9 .*allow network access to 127\.0\.0\.1:9/);
+});
+
 test('status refuses a run made with another gateway than config.json names, before any call', async (t) => {
   const calls = noNetwork(t);
   const { configPath, settings } = writeConfig({ GATEWAY_URL: 'http://127.0.0.1:9' });

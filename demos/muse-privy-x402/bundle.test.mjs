@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { importClosure, flatModules, installParts, uploadInstall, configFile as kitConfigFile, productionManifest, skillDirFor } from '../kit/agents/muse/muse-bundle.mjs';
 import { bundle } from './bundle.mjs';
-import { settingsProblems } from './atum-pay.mjs';
+import { settingsProblems, hosts } from './atum-pay.mjs';
 
 const SKILL_DIR = skillDirFor('atum-pay');
 const configFile = (settings) => kitConfigFile(settings, { settingsProblems, secrets: ['PRIVY_AUTHORIZATION'], skillDir: SKILL_DIR });
@@ -273,6 +273,8 @@ test('the upload message installs the attached archive, then checks it and runs 
   const { upload } = bundle(SETTINGS, { read, dir, uploads, limit: 8000 });
   writeFileSync(path.join(uploads, upload.name), upload.archive);
   assert.match(upload.message, new RegExp(`Attached is ${upload.name.replace('.', '\\.')}`));
+  for (const host of ['registry.npmjs.org', ...hosts(SETTINGS)]) assert.ok(upload.message.includes(host), `the message names ${host}`);
+  assert.ok(upload.message.indexOf('approve network access') < upload.message.indexOf('```bash'), 'it asks for the hosts before the script');
   const script = upload.message.match(/```bash\n([\s\S]*?)```/)[1];
   const tools = fakeTools();
   execFileSync('bash', ['-c', script], { env: { ...process.env, PATH: `${tools.bin}:${process.env.PATH}` }, stdio: 'pipe' });

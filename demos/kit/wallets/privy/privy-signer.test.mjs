@@ -441,6 +441,13 @@ test('privyEnv takes plain http on loopback with a port and path', () => {
   assert.equal(privyEnv({ ...PRIVY_CREDS, PRIVY_API_URL: 'http://localhost:8545/x' }).apiUrl, 'http://localhost:8545/x');
 });
 
+// A stale PRIVY_AUTHORIZATION left in the shell would win over the app secret just exported, and Privy would answer 401.
+test('privyEnv refuses PRIVY_AUTHORIZATION and PRIVY_APP_SECRET set together, naming the one to unset', () => {
+  assert.throws(() => privyEnv({ ...PRIVY_CREDS, PRIVY_APP_SECRET: 'secret' }), /both set: unset PRIVY_AUTHORIZATION/);
+  const { PRIVY_AUTHORIZATION, ...withSecret } = PRIVY_CREDS;
+  assert.doesNotThrow(() => privyEnv({ ...withSecret, PRIVY_APP_SECRET: 'secret' }));
+});
+
 // The agent is told "fix the setup" for these and "buy again" for the rest, so the reason is the contract.
 test('setup refusals carry reason setup; a Privy outage does not', async () => {
   const reasonOf = async (fetch) => privySigner(opts(fetch)).sign(await signedMessage()).then(() => assert.fail('signed'), (err) => err.reason);

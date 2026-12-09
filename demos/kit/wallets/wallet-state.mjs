@@ -127,7 +127,8 @@ export function walletState(source) {
       });
     } catch (err) {
       if (err.name === 'TimeoutError') throw new Error(`no answer from the ${chainName} RPC for ${method} within 30 s: re-run`);
-      throw err;
+      const host = new URL(url).host;
+      throw Object.assign(new Error(`couldn't reach the ${chainName} RPC at ${host} (${err.cause?.code ?? err.message}): allow network access to ${host}, then run the command again`), { unreachable: host });
     }
     const body = await res.json();
     if (body.error) throw new Error(`${method}: ${body.error.message}`);
