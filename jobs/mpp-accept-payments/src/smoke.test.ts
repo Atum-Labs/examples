@@ -1218,11 +1218,11 @@ async function runRealSettlement(dir: Direction, port: number): Promise<void> {
     const merchantLog = output();
     assert.doesNotMatch(merchantLog, /stub/i, `real e2e must not settle via the stub:\n${merchantLog}`);
     if (process.env.USE_SESSION_TOKEN === "true") {
-      assert.match(
-        merchantLog,
-        /Session token for 0x[0-9a-fA-F]{40}, sent on every gateway call/,
-        `USE_SESSION_TOKEN=true, but the merchant did not start a session:\n${merchantLog}`,
-      );
+      const sessionLine = /Session token for 0x[0-9a-fA-F]{40}, sent on every gateway call/;
+      assert.match(merchantLog, sessionLine, `USE_SESSION_TOKEN=true, but the merchant did not start a session:\n${merchantLog}`);
+      // The merchant's output is captured, not printed: echo its session line so a CI log
+      // check reading this run's output can see the merchant held a session.
+      console.log(`MPP merchant: ${merchantLog.match(sessionLine)?.[0]}`);
     }
     assert.match(
       merchantLog,

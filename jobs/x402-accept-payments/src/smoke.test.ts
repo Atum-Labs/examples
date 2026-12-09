@@ -1000,11 +1000,11 @@ async function runRealSettlement(dir: Direction, port: number): Promise<void> {
       const merchantLog = output();
       assert.doesNotMatch(merchantLog, /stub/i, `real e2e must not settle via the stub:\n${merchantLog}`);
       if (withSession) {
-        assert.match(
-          merchantLog,
-          /Session token for 0x[0-9a-fA-F]{40}, sent on every facilitator call/,
-          `USE_SESSION_TOKEN=true, but the merchant did not start a session:\n${merchantLog}`,
-        );
+        const sessionLine = /Session token for 0x[0-9a-fA-F]{40}, sent on every facilitator call/;
+        assert.match(merchantLog, sessionLine, `USE_SESSION_TOKEN=true, but the merchant did not start a session:\n${merchantLog}`);
+        // The merchant's output is captured, not printed: echo its session line so a CI log
+        // check reading this run's output can see the merchant held a session.
+        console.log(`x402 merchant: ${merchantLog.match(sessionLine)?.[0]}`);
       }
       assert.match(merchantLog, /→ 200: settled\b/, `expected a settled 200 in the merchant log:\n${merchantLog}`);
       assert.match(merchantLog, /(source deposit|destination payout|settlement tx):\s+\S*0x[0-9a-fA-F]{64}/, `expected a real settlement tx in the merchant log:\n${merchantLog}`);
