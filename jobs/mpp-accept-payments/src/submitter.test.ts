@@ -169,6 +169,12 @@ interface Run {
   payerExitCode: number;
 }
 
+// The merchant's session settings (see src/session.ts). A shell that exports USE_SESSION_TOKEN
+// would otherwise turn every merchant below into a session merchant, so they are dropped from
+// what it inherits. src/session.test.ts covers the mode.
+const SESSION_VARS = ["USE_SESSION_TOKEN", "MERCHANT_PRIVATE_KEY", "CREDENTIAL_FILE", "AUTH_URL"] as const;
+const NO_SESSION = Object.fromEntries(SESSION_VARS.map((name) => [name, undefined]));
+
 // Boot the real-mode merchant against the gateway, pay it once with the sibling payer, and
 // return both logs.
 async function payThroughGateway(port: number, gatewayUrl: string): Promise<Run> {
@@ -179,6 +185,7 @@ async function payThroughGateway(port: number, gatewayUrl: string): Promise<Run>
     cwd: MERCHANT_DIR,
     env: {
       ...process.env,
+      ...NO_SESSION,
       DOTENV_CONFIG_PATH: NO_DOTENV,
       PORT: String(port),
       USE_STUB_SUBMITTER: "false",

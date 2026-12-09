@@ -25,8 +25,10 @@ import {
   type PaymentRequest,
 } from "@atumlabs/mppx-atum-escrow/server";
 import type { PaymentGatewayClient } from "@atumlabs/payment-gateway-client";
+import type { SessionTokenSource } from "@atumlabs/payment-gateway-client/signing";
 import { PaymentLedger } from "./payments.js";
 import { assetName, banner, corridorLabel, formatAmount, logArrival } from "./display.js";
+import { USE_SESSION_TOKEN, prepareSession } from "./session.js";
 
 const PORT = Number(process.env.PORT ?? 4030);
 
@@ -422,7 +424,7 @@ function assertChargeable(corridor: AtumEscrowCorridor): void {
 
 // Resolve the corridor and the submitter for the chosen mode. MPP has no separate
 // facilitator: the merchant verifies in-process and submits through the submitter.
-async function setup(): Promise<{ corridor: AtumEscrowCorridor; submitter: PaymentSubmitter }> {
+async function setup(session?: SessionTokenSource): Promise<{ corridor: AtumEscrowCorridor; submitter: PaymentSubmitter }> {
   if (USE_STUB_SUBMITTER) {
     const corridor = stubCorridor();
     assertChargeable(corridor);
@@ -431,8 +433,12 @@ async function setup(): Promise<{ corridor: AtumEscrowCorridor; submitter: Payme
 
   // Real settlement: one gateway client both discovers the corridor addresses and
   // submits the payment.
+  //
+  // With a session (USE_SESSION_TOKEN=true, see ./session.ts) the client asks it for the headers
+  // of every call, so each one carries the merchant's session token: `Authorization: DPoP
+  // <token>` and a `DPoP` proof made for that call's method and URL.
   const { PaymentGatewayClient, submitPaymentShadow } = await import("@atumlabs/payment-gateway-client");
-  const gateway = new PaymentGatewayClient({ BASE: GATEWAY_URL });
+  const gateway = new PaymentGatewayClient({ BASE: GATEWAY_URL, ...(session ? { session } : {}) });
   const [destToken, sourceToken] = await Promise.all([
     gatewayTokenMetadata(gateway, DEST_NETWORK, DEST_ASSET),
     gatewayTokenMetadata(gateway, SOURCE_NETWORK, SOURCE_ASSET),
@@ -518,6 +524,17 @@ function receiptOf(res: http.ServerResponse): Partial<Pick<AtumEscrowReceipt, "p
 }
 
 async function main() {
+  // A session proves the merchant on its gateway calls (see ./session.ts). The stub submits
+  // in-process and makes none, so a session there would be a token sent nowhere.
+  if (USE_SESSION_TOKEN && USE_STUB_SUBMITTER) {
+    console.error(
+      "Refusing to start: USE_SESSION_TOKEN=true needs USE_STUB_SUBMITTER=false. The stub " +
+        "submitter runs in-process, so no gateway call would carry the session token.",
+    );
+    process.exit(1);
+  }
+  const session = USE_SESSION_TOKEN ? await prepareSession(RAW_DEST_ADDRESS) : undefined;
+
   // Print BEFORE setup(). The static SDK imports above (~800KB through tsx) and,
   // in real mode, setup()'s live gateway /v1/defaults call are the slow part of boot,
   // and until this line nothing was logged until both finished — so a slow boot and
@@ -526,7 +543,9 @@ async function main() {
   console.log(
     `MPP merchant starting (${USE_STUB_SUBMITTER ? "stub (local, no funds)" : `real gateway ${GATEWAY_LABEL}`})`,
   );
-  const { corridor, submitter } = await setup();
+  // Asked for before setup(), so the corridor lookups and the first submission already carry it.
+  await session?.open("gateway call");
+  const { corridor, submitter } = await setup(session?.source);
   const source = corridor.sources[0];
 
   // registerServer takes no corridor: it trusts the HMAC-bound challenge that mppx
