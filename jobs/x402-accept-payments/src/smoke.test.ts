@@ -144,6 +144,12 @@ interface MerchantHandle {
   output(): string;
 }
 
+// The merchant's session settings (see src/session.ts). A shell that exports USE_SESSION_TOKEN
+// would otherwise turn every merchant below into a session merchant, so they are dropped from
+// what it inherits; the funded run passes them on explicitly. src/session.test.ts covers the mode.
+const SESSION_VARS = ["USE_SESSION_TOKEN", "MERCHANT_PRIVATE_KEY", "CREDENTIAL_FILE", "AUTH_URL"] as const;
+const NO_SESSION = Object.fromEntries(SESSION_VARS.map((name) => [name, undefined]));
+
 async function withMerchant(
   port: number,
   env: Record<string, string | undefined>,
@@ -159,7 +165,7 @@ async function withMerchant(
 
   const merchant = spawn(tsxBin(MERCHANT_DIR), ["src/merchant.ts"], {
     cwd: MERCHANT_DIR,
-    env: { ...process.env, DOTENV_CONFIG_PATH: NO_DOTENV, PORT: String(port), ...env },
+    env: { ...process.env, ...NO_SESSION, DOTENV_CONFIG_PATH: NO_DOTENV, PORT: String(port), ...env },
   });
   let output = "";
   merchant.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
@@ -973,6 +979,13 @@ async function runRealSettlement(dir: Direction, port: number): Promise<void> {
   };
   if (process.env.FACILITATOR_URL) merchantEnv.FACILITATOR_URL = process.env.FACILITATOR_URL;
   if (process.env.GATEWAY_URL) merchantEnv.GATEWAY_URL = process.env.GATEWAY_URL;
+  // A funded run can prove the merchant with its own session: export USE_SESSION_TOKEN=true,
+  // MERCHANT_PRIVATE_KEY (the key of DEST_ADDRESS), CREDENTIAL_FILE and, off testnet, AUTH_URL.
+  for (const name of SESSION_VARS) {
+    const value = process.env[name];
+    if (value) merchantEnv[name] = value;
+  }
+  const withSession = process.env.USE_SESSION_TOKEN === "true";
 
   await withMerchant(port, merchantEnv, async ({ url, output }) => {
     // Set RPC_URL explicitly (empty when the direction has none) so a value exported for
@@ -986,6 +999,13 @@ async function runRealSettlement(dir: Direction, port: number): Promise<void> {
       // Real settlement confirmed — make sure it wasn't the stub.
       const merchantLog = output();
       assert.doesNotMatch(merchantLog, /stub/i, `real e2e must not settle via the stub:\n${merchantLog}`);
+      if (withSession) {
+        assert.match(
+          merchantLog,
+          /Session token for 0x[0-9a-fA-F]{40}, sent on every facilitator call/,
+          `USE_SESSION_TOKEN=true, but the merchant did not start a session:\n${merchantLog}`,
+        );
+      }
       assert.match(merchantLog, /→ 200: settled\b/, `expected a settled 200 in the merchant log:\n${merchantLog}`);
       assert.match(merchantLog, /(source deposit|destination payout|settlement tx):\s+\S*0x[0-9a-fA-F]{64}/, `expected a real settlement tx in the merchant log:\n${merchantLog}`);
       printSettlementReport("x402", dir, merchantLog, result.output);

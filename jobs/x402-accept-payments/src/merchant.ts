@@ -6,8 +6,10 @@
 import "dotenv/config";
 import { createHash } from "node:crypto";
 import express, { Request, Response } from "express";
+import type { SessionTokenSource } from "@atumlabs/payment-gateway-client/signing";
 import { PaymentLedger } from "./payments.js";
 import { assetName, banner, corridorLabel, formatAmount, logArrival } from "./display.js";
+import { USE_SESSION_TOKEN, prepareSession } from "./session.js";
 
 const PORT = Number(process.env.PORT ?? 4020);
 
@@ -456,28 +458,38 @@ function stubFacilitator(): Facilitator {
 }
 
 // Real facilitator: JSON over HTTP (unaffected by the x402 wire headers).
-const httpFacilitator: Facilitator = {
-  async verify(body) {
-    const res = await fetch(`${FACILITATOR_URL}/verify`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    if (!res.ok) throw new Error(`/verify failed: ${res.status}`);
-    return res.json() as Promise<VerifyResponse>;
-  },
-  async settle(body) {
-    const res = await fetch(`${FACILITATOR_URL}/settle`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    if (!res.ok) throw new Error(`/settle failed: ${res.status}`);
-    return res.json() as Promise<SettleResponse>;
-  },
-};
-
-const facilitator: Facilitator = USE_STUB_FACILITATOR ? stubFacilitator() : httpFacilitator;
+//
+// With a session (USE_SESSION_TOKEN=true, see ./session.ts) each call also carries the
+// merchant's session token: `Authorization: DPoP <token>` and a `DPoP` proof made for that
+// call's method and URL. The proof names the URL, so the headers are asked for per call.
+function httpFacilitator(session?: Pick<SessionTokenSource, "authorize">): Facilitator {
+  const headersFor = async (url: string): Promise<Record<string, string>> => ({
+    "Content-Type": "application/json",
+    ...(session ? await session.authorize("POST", url) : {}),
+  });
+  return {
+    async verify(body) {
+      const url = `${FACILITATOR_URL}/verify`;
+      const res = await fetch(url, {
+        method: "POST",
+        headers: await headersFor(url),
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) throw new Error(`/verify failed: ${res.status}`);
+      return res.json() as Promise<VerifyResponse>;
+    },
+    async settle(body) {
+      const url = `${FACILITATOR_URL}/settle`;
+      const res = await fetch(url, {
+        method: "POST",
+        headers: await headersFor(url),
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) throw new Error(`/settle failed: ${res.status}`);
+      return res.json() as Promise<SettleResponse>;
+    },
+  };
+}
 
 // ---------------------------------------------------------------------------
 // Settlement logging — print clickable explorer links instead of bare hashes,
@@ -537,7 +549,7 @@ const RESOURCE_BODY = {
   },
 };
 
-function buildApp(requirements: PaymentRequirements): express.Express {
+function buildApp(requirements: PaymentRequirements, facilitator: Facilitator): express.Express {
   const app = express();
   app.use(express.json());
 
@@ -711,6 +723,17 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
+  // A session proves the merchant on its facilitator calls (see ./session.ts). The stub settles
+  // in-process and makes none, so a session there would be a token sent nowhere.
+  if (USE_SESSION_TOKEN && USE_STUB_FACILITATOR) {
+    console.error(
+      "Refusing to start: USE_SESSION_TOKEN=true needs USE_STUB_FACILITATOR=false. The stub " +
+        "facilitator runs in-process, so no facilitator call would carry the session token.",
+    );
+    process.exit(1);
+  }
+  const session = USE_SESSION_TOKEN ? await prepareSession(RAW_DEST_ADDRESS) : undefined;
+
   // See mpp-accept-payments: printed before the slow part of boot so the smoke
   // tests can tell "still starting" from "died silently".
   banner("x402 merchant", USE_STUB_FACILITATOR ? "stub  ·  no funds" : "real settlement");
@@ -721,9 +744,12 @@ async function main(): Promise<void> {
         : `real ${FACILITATOR_URL} · corridor from ${GATEWAY_URL}/v1/defaults`
     })`,
   );
+  // Asked for before the merchant listens, so the first facilitator call already carries it.
+  await session?.open("facilitator call");
   const corridor = await resolveCorridor();
   const requirements = buildRequirements(corridor);
-  const app = buildApp(requirements);
+  const facilitator = USE_STUB_FACILITATOR ? stubFacilitator() : httpFacilitator(session?.source);
+  const app = buildApp(requirements, facilitator);
 
   app.listen(PORT, () => {
     console.log(`📡  Merchant listening on http://localhost:${PORT}`);

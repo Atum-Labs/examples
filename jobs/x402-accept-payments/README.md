@@ -36,7 +36,7 @@ The payer also bounds what it will sign: by default it refuses a spend cap more 
 npm install
 ```
 
-The merchant itself has no Atum SDK dependency — it runs the stub flow with only public packages. That's deliberate: x402's server side is a public spec, so this merchant is hand-rolled on public packages, unlike the [`mpp-accept-payments`](../mpp-accept-payments) merchant, which builds on Atum's `mppx` method. (Driving a real payment through it uses the [`x402-make-payments`](../x402-make-payments) client — see that example and [Testing](#testing) below.)
+The merchant's payment flow has no Atum SDK dependency — the stub and real flows run on public packages only. That's deliberate: x402's server side is a public spec, so this merchant is hand-rolled on public packages, unlike the [`mpp-accept-payments`](../mpp-accept-payments) merchant, which builds on Atum's `mppx` method. The one Atum package it installs, `@atumlabs/payment-gateway-client`, is imported only by the optional [session mode](#session-token-optional). (Driving a real payment through it uses the [`x402-make-payments`](../x402-make-payments) client — see that example and [Testing](#testing) below.)
 
 ### 2. Configure environment
 
@@ -71,7 +71,7 @@ Drive a payment through it with the sibling [`x402-make-payments`](../x402-make-
 npm test
 ```
 
-This boots the merchant (stub mode) and drives real payments against it using the `x402-make-payments` client, then checks for a successful `200`. It also covers concurrent payments from different wallets, the same wallet paying more than once, and the server refusing to start when it's misconfigured for real settlement.
+This boots the merchant (stub mode) and drives real payments against it using the `x402-make-payments` client, then checks for a successful `200`. It also covers concurrent payments from different wallets, the same wallet paying more than once, and the server refusing to start when it's misconfigured for real settlement. The [session mode](#session-token-optional) cases run the merchant against an in-process authorization service and facilitator, and check what each facilitator call carried.
 
 The test drives the `x402-make-payments` client, which depends on `@atumlabs/x402-atum-escrow`. The suite runs **locally**, not in public CI.
 
@@ -161,6 +161,40 @@ The payer funds the payment (source token + gas) — see [`x402-make-payments`](
 
 For **mainnet** (where authorized by Atum), the steps are identical — point `FACILITATOR_URL` / `GATEWAY_URL` at production and set the corridor to Atum-authorized mainnet chains and tokens.
 
+## Session token (optional)
+
+A session token proves to Atum which merchant is calling. With `USE_SESSION_TOKEN=true`, every facilitator call (`/verify` and `/settle`) carries one. The facilitator does not require it, so this mode is off by default. [Session tokens](https://docs.atum.xyz/get-started/identity/session-tokens) explains what a session changes.
+
+The token comes from Atum's authorization service. At startup the merchant signs a presentation of its own Known to Atum credential, the one with role `merchant`, and exchanges it for a short-lived token. `createSessionTokenSource` from `@atumlabs/payment-gateway-client/signing` keeps the token current, and the merchant asks it for the headers of each facilitator call: `Authorization: DPoP <token>` and a fresh `DPoP` proof for that call's method and URL. The corridor lookup (`GET /v1/defaults`) stays anonymous.
+
+**Sign the session with the payout wallet's key.** Atum admits a merchant session only on a payment whose every destination is the session's own wallet, and refuses any other payment that carries it with `session_destination_mismatch`. So the credential is issued to your payout wallet, and `MERCHANT_PRIVATE_KEY` must be that wallet's key: the merchant refuses to start when its address is not `DEST_ADDRESS`.
+
+To run the merchant with its session, set these in `.env` next to the [real-settlement values](#going-to-testnet--mainnet):
+
+| Variable | Description |
+|---|---|
+| `USE_SESSION_TOKEN` | `true` turns the mode on. It needs `USE_STUB_FACILITATOR=false`: the stub settles in-process, so it makes no facilitator call to carry a token. |
+| `MERCHANT_PRIVATE_KEY` | The private key of the payout wallet in `DEST_ADDRESS` (0x-prefixed 32-byte hex). It signs the session, never a payment. |
+| `CREDENTIAL_FILE` | The path to your merchant's Known to Atum credential (role `merchant`), the JSON Atum issued to the payout wallet. `credential.json` is gitignored. |
+| `AUTH_URL` | Only for another environment. Defaults to the testnet authorization service, `https://auth.production-testnet.atum.xyz`. Use the same environment as your credential: a testnet credential is not valid on mainnet. |
+
+With a token in hand, startup prints whom it is for before the merchant listens:
+
+```
+🎫  Session token for 0x…, sent on every facilitator call
+📡  Merchant listening on http://localhost:4020
+```
+
+If the authorization service issues no token, the merchant names the service's answer (its HTTP status and error code) and exits with status `1` instead of serving without one:
+
+```
+No session token (<status> <code>): the authorization service at https://auth.production-testnet.atum.xyz issued none for the credential in CREDENTIAL_FILE. The merchant does not start without one when USE_SESSION_TOKEN=true.
+```
+
+**After startup, a failed renewal never fails a payment.** The source starts a new session shortly before the token expires, while it keeps sending the held one. If that fails, it sends the held token while it is valid, and after that the calls go without one until a renewal succeeds; the merchant logs each failure as `No session token (…)`.
+
+To settle the funded test with the merchant's session, export the same variables alongside `RUN_REAL_E2E=1 PRIVATE_KEY=… DEST_ADDRESS=…`; the test then also checks that the merchant started its session.
+
 ## Project structure
 
 ```
@@ -168,6 +202,9 @@ src/
 ├── merchant.ts     # The x402 merchant — gate a route behind payment (stub or real)
 ├── display.ts      # Shared terminal chrome (banner, corridor, amount)
 ├── payments.ts     # What has been delivered, keyed by payment — so nothing ships twice
+├── session.ts      # Optional session mode: the merchant's session token for each facilitator call
+├── stub-auth.ts    # In-process authorization service for the session tests
+├── session.test.ts # Session mode against in-process stand-ins: headers, payout key, refusals
 └── smoke.test.ts   # End-to-end check: boots both apps together and verifies a payment succeeds
 ```
 

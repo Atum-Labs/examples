@@ -12,7 +12,9 @@
     "test:e2e": "tsx --test --test-name-pattern=real.e2e src/*.test.ts"
   },
   "dependencies": {
+    "@atumlabs/payment-gateway-client": "6.1.0-rc.2",
     "dotenv": "16.6.1",
+    "ethers": "6.17.0",
     "express": "4.22.3"
   },
   "devDependencies": {
@@ -20,5 +22,8 @@
     "@types/node": "22.20.1",
     "tsx": "4.23.1",
     "typescript": "5.9.3"
+  },
+  "overrides": {
+    "undici": "6.29.0"
   }
 }
