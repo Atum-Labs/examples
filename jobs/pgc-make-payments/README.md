@@ -111,7 +111,7 @@ Expected output on the stub:
 Status: completed
 ```
 
-To watch the wait that resolves a slow settlement, run with `STUB_PENDING_ATTEMPTS=2` — no funds, no gateway.
+To watch the wait that resolves a slow settlement, run with `STUB_PENDING_ATTEMPTS=2` — no funds, no gateway. To see a run end with the payout on chain but not yet final (exit `5`), add `STUB_FINALIZING_CHECKS=100 STUB_WAIT_BUDGET_MS=3000`: it ends the wait after 3 seconds and prints the command that resumes the payment.
 
 ## CLI copy-paste
 
@@ -237,7 +237,7 @@ const requestBody = await signDeclaration(paymentRequest, signerFromEthersWallet
 await client.payments.submitPayment({ requestBody });
 ```
 
-The gateway counts a request's signer as part of the payment's identity, beside its `request_id`. Resume an interrupted payment (`REQUEST_ID=…`) with the same `USE_SESSION_TOKEN` setting it started with: the same id signed and unsigned does not name the same payment.
+The gateway counts a request's signer as part of the payment's identity, beside its `request_id`. Resume an interrupted payment (`REQUEST_ID=…`) with the same `USE_SESSION_TOKEN` setting it started with: the same id signed and unsigned does not name the same payment. The resume command a run prints carries `USE_SESSION_TOKEN=true` when the run had it, so copy it whole. A session run pays from an EVM chain, since the wallet signs the request: with any other `SOURCE_NETWORK` it stops at startup.
 
 **A stub run** needs nothing more: `USE_SESSION_TOKEN=true npm run pay` uses an in-process authorization service and a stub credential for the throwaway wallet. The stub binds the token as the real service does, and the run ends by saying how many gateway calls carried it with a proof. Add `STUB_AUTH_REFUSE=true` to see a payment go ahead without one.
 

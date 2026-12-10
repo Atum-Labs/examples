@@ -133,6 +133,31 @@ test("shows the payout while it is finalizing, then reports completed", async ()
   assert.equal(result.output.match(/Payment settled\./g)?.length, 1, `the payout is shown once:\n${result.output}`);
 });
 
+// A run whose wait ends with the payout on chain but not yet final exits 5 and prints the command
+// that resumes it. The gateway counts a signed request's signer beside its request id, so a payment
+// started in session mode is the same payment only when it is resumed in session mode: the printed
+// command carries USE_SESSION_TOKEN=true exactly when the run had it.
+for (const session of [false, true]) {
+  test(`a ${session ? "session" : "plain"} run that ends finalizing prints a resume command ${session ? "with" : "without"} USE_SESSION_TOKEN=true`, async () => {
+    const result = await runClient({
+      ...STUB_ENV,
+      PRIVATE_KEY: randomPrivateKey(),
+      STUB_PENDING_ATTEMPTS: "0", // finalizing from the submit, so the short wait ends finalizing
+      STUB_FINALIZING_CHECKS: "1000",
+      STUB_WAIT_BUDGET_MS: "200",
+      ...(session ? { USE_SESSION_TOKEN: "true" } : {}),
+    });
+    assert.equal(result.exitCode, 5, `expected exit 5, paid but not yet final:\n${result.output}`);
+    const hint = result.output.match(/re-run with (\S+(?: \S+)?) to wait again/);
+    assert.ok(hint, `expected the resume command:\n${result.output}`);
+    if (session) {
+      assert.match(hint[1], /^USE_SESSION_TOKEN=true REQUEST_ID=pmt_[0-9a-f]+$/);
+    } else {
+      assert.match(hint[1], /^REQUEST_ID=pmt_[0-9a-f]+$/);
+    }
+  });
+}
+
 // A payment waiting on its refund is not final: a late delivery can still complete it. The
 // payer must be told not to pay again, and how to reach the refund, by the payment's id.
 test("a payment waiting on its refund names the payment and says not to pay again", async () => {
@@ -485,6 +510,23 @@ test("a session run submits a payment request signed by the session's wallet", a
     );
     assert.ok(signer.kind === "recovered-secp256k1", `expected a recovered signer, got ${signer.kind}`);
     assert.equal(signer.address.toLowerCase(), address.toLowerCase(), "the proof recovers another signer than the wallet");
+  } finally {
+    await auth.close();
+    await gateway.close();
+  }
+});
+
+// A session run signs the payment request with its EVM wallet, so a non-EVM source stops the run
+// at startup, with the other settings it checks, before any call to the gateway or to auth.
+test("a session run with a non-EVM SOURCE_NETWORK stops at startup, before any call", async () => {
+  const gateway = await startStubGateway();
+  const auth = await startStubAuth();
+  try {
+    const result = await runClient({ ...sessionRun(gateway.url, auth.url), SOURCE_NETWORK: "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1" });
+    assert.notEqual(result.exitCode, 0, `expected a non-zero exit:\n${result.output}`);
+    assert.match(result.output, /SOURCE_NETWORK must be an eip155 chain/);
+    assert.deepEqual(gateway.calls(), [], "the gateway was called before the stop");
+    assert.equal(auth.tokensIssued.length, 0, "auth issued a token before the stop");
   } finally {
     await auth.close();
     await gateway.close();
