@@ -93,13 +93,19 @@ interface MerchantHandle {
   output(): string;
 }
 
+// The merchant's session settings (see src/session.ts). A shell that exports USE_SESSION_TOKEN
+// would otherwise turn every merchant below into a session merchant, so they are dropped from
+// what it inherits. src/session.test.ts covers the mode.
+const SESSION_VARS = ["USE_SESSION_TOKEN", "MERCHANT_PRIVATE_KEY", "CREDENTIAL_FILE", "AUTH_URL"] as const;
+const NO_SESSION = Object.fromEntries(SESSION_VARS.map((name) => [name, undefined]));
+
 function spawnMerchant(port: number, env: Record<string, string | undefined>): {
   child: ChildProcess;
   output(): string;
 } {
   const child = spawn(tsxBin(MERCHANT_DIR), ["src/merchant.ts"], {
     cwd: MERCHANT_DIR,
-    env: { ...process.env, DOTENV_CONFIG_PATH: NO_DOTENV, PORT: String(port), ...env },
+    env: { ...process.env, ...NO_SESSION, DOTENV_CONFIG_PATH: NO_DOTENV, PORT: String(port), ...env },
   });
   let output = "";
   child.stdout?.on("data", (chunk: Buffer) => (output += chunk.toString()));

@@ -142,6 +142,12 @@ interface MerchantHandle {
   output(): string;
 }
 
+// The merchant's session settings (see src/session.ts). A shell that exports USE_SESSION_TOKEN
+// would otherwise turn every merchant below into a session merchant, so they are dropped from
+// what it inherits; the funded run passes them on explicitly. src/session.test.ts covers the mode.
+const SESSION_VARS = ["USE_SESSION_TOKEN", "MERCHANT_PRIVATE_KEY", "CREDENTIAL_FILE", "AUTH_URL"] as const;
+const NO_SESSION = Object.fromEntries(SESSION_VARS.map((name) => [name, undefined]));
+
 async function withMerchant(
   port: number,
   env: Record<string, string | undefined>,
@@ -157,7 +163,7 @@ async function withMerchant(
 
   const merchant = spawn(tsxBin(MERCHANT_DIR), ["src/merchant.ts"], {
     cwd: MERCHANT_DIR,
-    env: { ...process.env, DOTENV_CONFIG_PATH: NO_DOTENV, PORT: String(port), ...env },
+    env: { ...process.env, ...NO_SESSION, DOTENV_CONFIG_PATH: NO_DOTENV, PORT: String(port), ...env },
   });
   // Capture both streams: the real-settlement test asserts on the merchant's log
   // (the on-chain settlement lines), and reading stderr stops a slow consumer from
@@ -706,7 +712,7 @@ function startupRefusal(
 ): Promise<{ exitCode: number; output: string }> {
   const merchant = spawn(tsxBin(MERCHANT_DIR), ["src/merchant.ts"], {
     cwd: MERCHANT_DIR,
-    env: { ...process.env, DOTENV_CONFIG_PATH: NO_DOTENV, PORT: String(port), ...env },
+    env: { ...process.env, ...NO_SESSION, DOTENV_CONFIG_PATH: NO_DOTENV, PORT: String(port), ...env },
   });
   let output = "";
   merchant.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
@@ -1183,6 +1189,12 @@ async function runRealSettlement(dir: Direction, port: number): Promise<void> {
   if (process.env.GATEWAY_URL) merchantEnv.GATEWAY_URL = process.env.GATEWAY_URL;
   if (process.env.FULFILLMENT_DEADLINE_SECONDS)
     merchantEnv.FULFILLMENT_DEADLINE_SECONDS = process.env.FULFILLMENT_DEADLINE_SECONDS;
+  // A funded run can prove the merchant with its own session: export USE_SESSION_TOKEN=true,
+  // MERCHANT_PRIVATE_KEY (the key of DEST_ADDRESS), CREDENTIAL_FILE and, off testnet, AUTH_URL.
+  for (const name of SESSION_VARS) {
+    const value = process.env[name];
+    if (value) merchantEnv[name] = value;
+  }
 
   await withMerchant(port, merchantEnv, async ({ url, output }) => {
     // Set RPC_URL explicitly (empty when the direction has none) so a value exported for
@@ -1205,6 +1217,13 @@ async function runRealSettlement(dir: Direction, port: number): Promise<void> {
     // source-deposit and destination-payout transaction links.
     const merchantLog = output();
     assert.doesNotMatch(merchantLog, /stub/i, `real e2e must not settle via the stub:\n${merchantLog}`);
+    if (process.env.USE_SESSION_TOKEN === "true") {
+      const sessionLine = /Session token for 0x[0-9a-fA-F]{40}, sent on every gateway call/;
+      assert.match(merchantLog, sessionLine, `USE_SESSION_TOKEN=true, but the merchant did not start a session:\n${merchantLog}`);
+      // The merchant's output is captured, not printed: echo its session line so a CI log
+      // check reading this run's output can see the merchant held a session.
+      console.log(`MPP merchant: ${merchantLog.match(sessionLine)?.[0]}`);
+    }
     assert.match(
       merchantLog,
       /settled — payment 0x[0-9a-f]/i,

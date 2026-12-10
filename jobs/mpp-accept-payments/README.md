@@ -68,7 +68,7 @@ Drive a payment through it with the sibling [`mpp-make-payments`](../mpp-make-pa
 npm test
 ```
 
-This boots the merchant (in stub mode) and drives real payments against it using the `mpp-make-payments` client, then checks for a successful `200` response with a receipt. It also covers a few things worth knowing your setup handles correctly: concurrent payments from different wallets, the same wallet paying more than once, and the server refusing to start when it's misconfigured for real settlement.
+This boots the merchant (in stub mode) and drives real payments against it using the `mpp-make-payments` client, then checks for a successful `200` response with a receipt. It also covers a few things worth knowing your setup handles correctly: concurrent payments from different wallets, the same wallet paying more than once, and the server refusing to start when it's misconfigured for real settlement. The [session mode](#session-token-optional) cases run the merchant against an in-process authorization service and gateway, and check what each submission carried.
 
 > This test drives the `mpp-make-payments` client too, so make sure you've also run `npm install` in [`../mpp-make-payments`](../mpp-make-payments) before running it.
 
@@ -153,6 +153,45 @@ For **mainnet** (where authorized by Atum), the steps are identical — point `G
 
 > With a real gateway, `verify()` holds the inbound request while the gateway waits for settlement — up to its synchronous window (~30s), never longer. Make sure your server/proxy read timeout and the client's request timeout exceed that. Past the window the merchant answers "still settling" instead of holding on, which is what keeps the request bounded; the payer's re-attempt collects the outcome.
 
+## Session token (optional)
+
+A session token proves to Atum which merchant is calling. With `USE_SESSION_TOKEN=true`, every call the merchant makes to the Payment Gateway (the corridor lookups at startup and each payment it submits) carries one. The gateway does not require it, so this mode is off by default. [Session tokens](https://docs.atum.xyz/get-started/identity/session-tokens) explains what a session changes.
+
+The token comes from Atum's authorization service. At startup the merchant signs a presentation of its own Known to Atum credential, the one with role `merchant`, and exchanges it for a short-lived token. `createSessionTokenSource` from `@atumlabs/payment-gateway-client/signing` keeps the token current, and the merchant hands it to the gateway client, which asks it for the headers of every call: `Authorization: DPoP <token>` and a fresh `DPoP` proof for that call's method and URL.
+
+```ts
+const session = createSessionTokenSource({ authUrl, credentials, signer: signerFromEthersWallet(wallet), onError });
+const gateway = new PaymentGatewayClient({ BASE: GATEWAY_URL, session });
+```
+
+**Sign the session with the payout wallet's key.** Atum admits a merchant session only on a payment whose every destination is the session's own wallet, and refuses any other payment that carries it with `session_destination_mismatch`. So the credential is issued to your payout wallet, and `MERCHANT_PRIVATE_KEY` must be that wallet's key: the merchant refuses to start when its address is not `DEST_ADDRESS`.
+
+To run the merchant with its session, set these in `.env` next to the [real-settlement values](#going-to-testnet--mainnet):
+
+| Variable | Description |
+|---|---|
+| `USE_SESSION_TOKEN` | `true` turns the mode on. It needs `USE_STUB_SUBMITTER=false`: the stub submits in-process, so it makes no gateway call to carry a token. |
+| `MERCHANT_PRIVATE_KEY` | The private key of the payout wallet in `DEST_ADDRESS` (0x-prefixed 32-byte hex). It signs the session, never a payment. |
+| `CREDENTIAL_FILE` | The path to your merchant's Known to Atum credential (role `merchant`), the JSON Atum issued to the payout wallet. `credential.json` is gitignored. |
+| `AUTH_URL` | Only for another environment. Defaults to the testnet authorization service, `https://auth.production-testnet.atum.xyz`. Use the same environment as your credential: a testnet credential is not valid on mainnet. |
+
+With a token in hand, startup prints whom it is for before the merchant listens:
+
+```
+🎫  Session token for 0x…, sent on every gateway call
+📡  Merchant listening on http://localhost:4030/paid/<purchase id>
+```
+
+If the authorization service issues no token, the merchant names the service's answer (its HTTP status and error code) and exits with status `1` instead of serving without one:
+
+```
+No session token (<status> <code>): the authorization service at https://auth.production-testnet.atum.xyz issued none for the credential in CREDENTIAL_FILE. The merchant does not start without one when USE_SESSION_TOKEN=true.
+```
+
+**After startup, a failed renewal never fails a payment.** The source starts a new session shortly before the token expires, while it keeps sending the held one. If that fails, it sends the held token while it is valid, and after that the calls go without one until a renewal succeeds; the merchant logs each failure as `No session token (…)`.
+
+To settle the funded test with the merchant's session, export the same variables alongside `RUN_REAL_E2E=1 PRIVATE_KEY=… DEST_ADDRESS=…`; the test then also checks that the merchant started its session.
+
 ## Project structure
 
 ```
@@ -160,6 +199,9 @@ src/
 ├── merchant.ts     # The mppx server — gate a route behind MPP payment
 ├── display.ts      # Shared terminal chrome (banner, corridor, amount)
 ├── payments.ts     # What has been delivered, keyed by payment — so nothing ships twice
+├── session.ts      # Optional session mode: the merchant's session token for each gateway call
+├── stub-auth.ts    # In-process authorization service for the session tests
+├── session.test.ts # Session mode against in-process stand-ins: headers, payout key, refusals
 └── smoke.test.ts   # End-to-end check: boots both apps together and verifies a payment succeeds
 ```
 

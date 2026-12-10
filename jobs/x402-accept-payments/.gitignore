@@ -3,3 +3,5 @@ dist/
 .env
 .env.*
 !.env.example
+# Your merchant's Known to Atum credential, if you keep it next to the app.
+credential.json
