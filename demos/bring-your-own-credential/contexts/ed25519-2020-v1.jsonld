@@ -1,0 +1,38 @@
+{
+  "@context": {
+    "sec": "https://w3id.org/security#",
+    "xsd": "http://www.w3.org/2001/XMLSchema#",
+    "Ed25519Signature2020": "sec:Ed25519Signature2020",
+    "Ed25519VerificationKey2020": "sec:Ed25519VerificationKey2020",
+    "type": "@type",
+    "created": {
+      "@id": "http://purl.org/dc/terms/created",
+      "@type": "xsd:dateTime"
+    },
+    "verificationMethod": {
+      "@id": "sec:verificationMethod",
+      "@type": "@id"
+    },
+    "proofPurpose": {
+      "@id": "sec:proofPurpose",
+      "@type": "@vocab"
+    },
+    "assertionMethod": {
+      "@id": "sec:assertionMethod",
+      "@type": "@id"
+    },
+    "authentication": {
+      "@id": "sec:authentication",
+      "@type": "@id"
+    },
+    "proofValue": {
+      "@id": "sec:proofValue"
+    },
+    "challenge": {
+      "@id": "sec:challenge"
+    },
+    "domain": {
+      "@id": "sec:domain"
+    }
+  }
+}

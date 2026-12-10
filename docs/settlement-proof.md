@@ -27,7 +27,7 @@ This guide focuses on exercising that settlement on-chain, and verifying the res
 ## What these examples do not prove
 
 - **The fiat leg.** No card authorization/capture, no on-ramp/off-ramp. The corridor is stablecoin → stablecoin only.
-- **Credential or token issuance.** No agent-credential minting, tokenization, or identity — the payer here simply holds a key.
+- **Credential or token issuance.** No agent-credential minting, tokenization, or identity — the payer here simply holds a key. For a merchant that checks a third-party credential before it settles, see the [bring-your-own-credential demo](../demos/bring-your-own-credential/README.md).
 - **Disputes, chargebacks, refunds, or reversals** beyond the idempotent re-attempt of a purchase described below.
 
 ## Prerequisites for settlement proof

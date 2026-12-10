@@ -5,16 +5,18 @@
   "license": "MIT",
   "description": "Root orchestration for the Atum x402, MPP, and Payment Gateway examples. Each example is a standalone project; these scripts just install, typecheck, and test them all together.",
   "scripts": {
-    "install:all": "npm install --prefix jobs/x402-make-payments && npm install --prefix jobs/mpp-make-payments && npm install --prefix jobs/x402-accept-payments && npm install --prefix jobs/mpp-accept-payments && npm install --prefix jobs/pgc-make-payments",
-    "ci:all": "npm ci --prefix jobs/x402-make-payments && npm ci --prefix jobs/mpp-make-payments && npm ci --prefix jobs/x402-accept-payments && npm ci --prefix jobs/mpp-accept-payments && npm ci --prefix jobs/pgc-make-payments",
+    "install:all": "npm install --prefix jobs/x402-make-payments && npm install --prefix jobs/mpp-make-payments && npm install --prefix jobs/x402-accept-payments && npm install --prefix jobs/mpp-accept-payments && npm install --prefix jobs/pgc-make-payments && npm install --prefix demos/bring-your-own-credential",
+    "ci:all": "npm ci --prefix jobs/x402-make-payments && npm ci --prefix jobs/mpp-make-payments && npm ci --prefix jobs/x402-accept-payments && npm ci --prefix jobs/mpp-accept-payments && npm ci --prefix jobs/pgc-make-payments && npm ci --prefix demos/bring-your-own-credential",
     "typecheck": "npm --prefix jobs/x402-make-payments run typecheck && npm --prefix jobs/mpp-make-payments run typecheck && npm --prefix jobs/x402-accept-payments run typecheck && npm --prefix jobs/mpp-accept-payments run typecheck && npm --prefix jobs/pgc-make-payments run typecheck",
-    "test": "npm run test:smoke",
+    "test": "npm run test:smoke && npm run test:demos",
     "test:smoke": "node --test scripts/display-parity.test.mjs && npm --prefix jobs/x402-make-payments test && npm --prefix jobs/mpp-make-payments test && npm --prefix jobs/x402-accept-payments test && npm --prefix jobs/mpp-accept-payments test && npm --prefix jobs/pgc-make-payments test",
     "test:smoke:pending": "STUB_PENDING_ATTEMPTS=2 npm run test:smoke",
+    "test:demos": "npm --prefix demos/bring-your-own-credential run typecheck && npm --prefix demos/bring-your-own-credential test",
     "test:e2e": "npm run test:e2e:mpp; m=$?; npm run test:e2e:x402; x=$?; npm run test:e2e:pgc; p=$?; exit $(( m | x | p ))",
     "test:e2e:mpp": "RUN_REAL_E2E=1 npm --prefix jobs/mpp-accept-payments run test:e2e",
     "test:e2e:x402": "RUN_REAL_E2E=1 npm --prefix jobs/x402-accept-payments run test:e2e",
     "test:e2e:pgc": "USE_STUB_GATEWAY=false npm --prefix jobs/pgc-make-payments run pay",
-    "test:all": "npm run test:smoke && npm run test:e2e"
+    "test:e2e:demos": "RUN_REAL_E2E=1 npm --prefix demos/bring-your-own-credential start && RUN_REAL_E2E=1 npm --prefix demos/bring-your-own-credential run tamper",
+    "test:all": "npm test && npm run test:e2e"
   }
 }
