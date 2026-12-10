@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Atum reference examples for accepting and making payments over **x402**, **MPP**, and the direct Payment Gateway client (**PGC**). Licensed under MIT — see [`LICENSE`](./LICENSE).
+Atum examples for accepting and making payments over **x402**, **MPP**, and the direct Payment Gateway client (**PGC**), and for carrying identity on a payment (**Atum ID**, under `jobs/identity/`). Licensed under MIT — see [`LICENSE`](./LICENSE).
 
 **Tested corridor:** Atum supports many corridors ([supported assets](https://docs.atum.xyz/get-started/reference/supported-assets)); the corridor these examples are hardened against is **Base Sepolia USDC ↔ Tempo (Moderato) pathUSD**. The [root README](./README.md) is the source of truth for that hardened corridor and its status; each app's `.env.example` holds the exact chains, assets, and addresses it's wired to. Other supported corridors work but aren't hardened here — prefer the hardened one for anything you need to rely on.
 
@@ -8,7 +8,7 @@ Atum reference examples for accepting and making payments over **x402**, **MPP**
 
 Two top-level folders:
 
-- **`jobs/`** — granular apps, one job each, stub mode by default, run in CI on every change. They are the source of truth for how a payment works. Every app below lives here.
+- **`jobs/`** — granular apps, one job each, stub mode by default, run in CI on every change. They are the source of truth for how a payment or a presentation works. Every app below lives here.
 - **`demos/`** — end-to-end solutions, with or without a UI, built from the jobs. A demo with a stub mode can opt in to CI (root `ci:all` and `test:demos`); funded runs never run in CI. Never copy logic into a demo that a job should own: fix it there and reuse it.
 
 Each app is a standalone npm package (no workspaces). The repo root has a thin orchestration `package.json` (scripts only, no deps) to install/typecheck/test all apps at once — see [`jobs/README.md`](./jobs/README.md#running-the-tests). x402 and MPP pair by protocol: an `accept` merchant + a `make` payer. PGC is a client-only path (prepare → sign → submit → collect) and has no merchant pair.
@@ -20,10 +20,12 @@ Each app is a standalone npm package (no workspaces). The repo root has a thin o
 | `mpp-accept-payments` | merchant | 4030 | `mpp-make-payments` |
 | `mpp-make-payments` | payer | — | `mpp-accept-payments` |
 | `pgc-make-payments` | payer | — | — (direct Payment Gateway client) |
+| `identity/show-for-each-payment` | payer | — | — (presents a credential on a payment) |
+| `identity/show-for-session` | session client | — | — (session token on gateway calls) |
 
 Demos, under `demos/`: [`bring-your-own-credential`](./demos/bring-your-own-credential) runs an agent (payer) and a merchant in one process; the merchant checks a third-party credential before it settles.
 
-- Each app has its own `README.md` — read it before changing that app.
+- Each app has its own `README.md` — read it before changing that app. [`jobs/identity/README.md`](./jobs/identity/README.md) explains the identity examples and the order to read them in.
 - Cross-cutting settlement/reliability guide: [`docs/settlement-proof.md`](./docs/settlement-proof.md).
 
 ## Setup, run, test
@@ -43,6 +45,10 @@ Demos, under `demos/`: [`bring-your-own-credential`](./demos/bring-your-own-cred
 - **Real settlement is opt-in and moves real testnet funds:** `USE_STUB_FACILITATOR=false` (x402) / `USE_STUB_SUBMITTER=false` (MPP) / `USE_STUB_GATEWAY=false` (PGC), or `RUN_REAL_E2E=1 PRIVATE_KEY=… DEST_ADDRESS=… npm test`. Startup guards refuse the placeholder MPP secret and an invalid `DEST_ADDRESS` in real mode — keep those guards intact.
 - **Real settlement needs an `approve(Permit2)` per source token/chain** — the payers handle it via `ensureSourceApproval` when `RPC_URL` is set, so there is no manual step. Do not reintroduce one.
 - Corridor contract addresses come from the gateway's `GET /v1/defaults` at startup — do not hardcode them.
+- **Identity is not authorization.** A presentation says who signed the payment; it never authorizes a transfer, and a payment without one still settles. Under `audit` and `permissive` enforcement a failed presentation gets the same response as a verified one, so never read a `completed` payment as proof the credential passed.
+  - **The two identity apps judge a credential the same way.** `src/checks.ts` and `src/stub-issuer.ts` are identical in both, and `scripts/display-parity.test.mjs` fails if they drift: change both. `TAMPER` names mean the same rule in both apps.
+  - **A payment's presentation names the payment's content hash** (`computeRequestHash`), not its `request_id`, and the environment by its exact `did:web`. Sign the document (`signDeclaration`) and the presentation with the wallet that signed `sender_auth`.
+
 ## Conventions
 
 - TypeScript, strict, ESM (`"type": "module"`); import local files with the `.js` extension.
