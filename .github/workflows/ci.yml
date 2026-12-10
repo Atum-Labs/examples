@@ -54,6 +54,7 @@ jobs:
           cache: npm
           cache-dependency-path: |
             jobs/*/package-lock.json
+            jobs/identity/*/package-lock.json
             demos/*/package-lock.json
 
       # `npm ci` (not `npm install`) so a lock file that has drifted out of sync

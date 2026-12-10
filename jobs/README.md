@@ -1,6 +1,6 @@
 # Jobs
 
-One granular job per app: a payer or a merchant for one protocol. Each starts in stub mode with no funds, runs in CI on every change, and is wired to the testnet corridor we harden. Copy the parts you need into your own integration.
+One granular job per app: a payer or a merchant for one protocol, or one way of showing a credential. Each starts in stub mode with no funds, runs in CI on every change, and is wired to the testnet corridor we harden. Copy the parts you need into your own integration.
 
 | App | The job |
 | --- | --- |
@@ -9,8 +9,10 @@ One granular job per app: a payer or a merchant for one protocol. Each starts in
 | [`mpp-accept-payments`](mpp-accept-payments) | Accept a payment over MPP (merchant, port 4030) |
 | [`mpp-make-payments`](mpp-make-payments) | Pay an MPP merchant |
 | [`pgc-make-payments`](pgc-make-payments) | Pay through the Payment Gateway client directly, with no merchant |
+| [`identity/show-for-session`](identity/show-for-session) | Show your credential once, and be recognized on every gateway call for a while |
+| [`identity/show-for-each-payment`](identity/show-for-each-payment) | Show your credential on a single payment |
 
-For the environments these apps run against, see the [root README](../README.md#environments).
+[`identity/`](identity) explains the identity apps and the order to read them in. For the environments these apps run against, see the [root README](../README.md#environments).
 
 ## First run (local stub)
 
@@ -54,6 +56,9 @@ GATEWAY_URL=http://localhost:4020 npm run pay
 ```
 
 You should see a generated payer address, then `Status: 200` and `Report delivered`. MPP is the same pair on port **4030**: `mpp-accept-payments` + `mpp-make-payments`, with `GATEWAY_URL=http://localhost:4030` on the payer. PGC is a single app with no merchant — `cd jobs/pgc-make-payments && npm run pay` runs prepare → sign → submit against an in-process stub.
+
+The identity apps both show the Known to Atum credential: `cd jobs/identity/show-for-session && npm run token` shows it once for a session token and sends the token on gateway calls, and `cd jobs/identity/show-for-each-payment && npm run pay` shows it on a payment. Each prints what Atum checked, and `TAMPER` breaks one rule at a time.
+
 Set `PRIVATE_KEY` in `.env` (copied from `.env.example`) when you move to real settlement — see [Environments](../README.md#environments).
 
 ## Running the tests
@@ -81,7 +86,7 @@ npm run install:all
 npm test
 ```
 
-Hermetic: x402/MPP run the full `402 → pay → 200` flow in-process against a stub; PGC runs prepare → sign → submit → collect against its own stub — no gateway, no facilitator, no funds, no key required. It's the fast "is the wiring intact?" check; the funded e2e tests auto-skip.
+Hermetic: x402/MPP run the full `402 → pay → 200` flow in-process against a stub; PGC runs prepare → sign → submit → collect against its own stub; the identity apps run against stub authorization and gateway services — no gateway, no facilitator, no funds, no key required. It's the fast "is the wiring intact?" check; the funded e2e tests auto-skip.
 
 ### Step 3 - Funded settlement — real testnet funds
 
