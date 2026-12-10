@@ -8,8 +8,11 @@
 // example adds the checks of its own: the nonce a session answers, the payment a payment's
 // presentation names.
 //
+// Atum judges only its own credential, Known to Atum. Any other credential in the presentation
+// is passed through unchecked, for the business that receives the payment to judge.
+//
 // Not verified here, because the published client exposes no verifier for them: the
-// presentation's own signature, and each credential's issuer signature. The real services
+// presentation's own signature, and the issuer's signature on Known to Atum. The real services
 // verify both.
 
 import { detail, style } from "./display.js";
@@ -28,11 +31,11 @@ export interface Check<Id extends string = string> {
 export type CredentialCheckId = "credential-type" | "credential-about-holder" | "issuer-trusted" | "not-expired";
 
 export interface CredentialExpectations {
-  /** A credential type the presentation must carry. */
+  /** The credential type the presentation must carry, and the only one these checks judge. */
   requiredType: string;
   /**
-   * Issuers this environment trusts. Today, every Atum environment trusts only Atum. Leave it
-   * out where the list is not known, as before a real run: that check is then not made.
+   * The issuers that type is accepted from: Atum's, for Known to Atum. Leave it out where the
+   * value is not known, as before a real run: that check is then not made.
    */
   trustedIssuers?: string[];
   now?: Date;
@@ -55,47 +58,47 @@ export function checkEnvironment(named: string | undefined, expected: string): C
   };
 }
 
-/** Checks the credentials a presentation carries for `holder`, the DID that signed it. */
+/** Checks the required credential a presentation carries for `holder`, the DID that signed it. */
 export function checkCredentials(
   credentials: readonly unknown[],
   holder: string,
   expect: CredentialExpectations,
 ): Check<CredentialCheckId>[] {
-  const all = credentials as Credential[];
+  const name = credentialName(expect.requiredType);
+  const judged = (credentials as Credential[]).filter((c) => c.type?.includes(expect.requiredType));
   const now = expect.now ?? new Date();
-  const checks: Check<CredentialCheckId>[] = [];
 
-  checks.push({
-    id: "credential-type",
-    label: `It carries a ${credentialName(expect.requiredType)} credential`,
-    passed: all.some((c) => c.type?.includes(expect.requiredType)),
-  });
-
-  const notAboutHolder = all.filter((c) => (c.credentialSubject?.id ?? "").toLowerCase() !== holder.toLowerCase());
-  checks.push({
-    id: "credential-about-holder",
-    label: "Every credential is about the holder",
-    passed: all.length > 0 && notAboutHolder.length === 0,
-    detail: notAboutHolder[0] ? `one is about ${notAboutHolder[0].credentialSubject?.id ?? "(no subject)"}` : undefined,
-  });
+  const checks: Check<CredentialCheckId>[] = [
+    { id: "credential-type", label: `It carries a ${name} credential`, passed: judged.length > 0 },
+  ];
+  // With none of that type there is nothing left to judge.
+  if (judged.length === 0) return checks;
 
   if (expect.trustedIssuers) {
     const trusted = expect.trustedIssuers;
-    const untrusted = all.map(issuerOf).filter((issuer) => !trusted.includes(issuer));
+    const untrusted = judged.map(issuerOf).filter((issuer) => !trusted.includes(issuer));
     checks.push({
       id: "issuer-trusted",
-      label: "Every issuer is on this environment's trust list",
-      passed: all.length > 0 && untrusted.length === 0,
-      detail: untrusted[0] ? `${untrusted[0]} is not` : undefined,
+      label: `${name} comes from Atum`,
+      passed: untrusted.length === 0,
+      detail: untrusted[0] ? `issued by ${untrusted[0]}` : undefined,
     });
   }
 
-  const expired = all.filter((c) => c.expirationDate !== undefined && new Date(c.expirationDate) <= now);
+  const notAboutHolder = judged.filter((c) => (c.credentialSubject?.id ?? "").toLowerCase() !== holder.toLowerCase());
+  checks.push({
+    id: "credential-about-holder",
+    label: `${name} is about the holder`,
+    passed: notAboutHolder.length === 0,
+    detail: notAboutHolder[0] ? `it is about ${notAboutHolder[0].credentialSubject?.id ?? "(no subject)"}` : undefined,
+  });
+
+  const expired = judged.filter((c) => c.expirationDate !== undefined && new Date(c.expirationDate) <= now);
   checks.push({
     id: "not-expired",
-    label: "No credential has expired",
+    label: `${name} has not expired`,
     passed: expired.length === 0,
-    detail: expired[0] ? `one expired at ${expired[0].expirationDate}` : undefined,
+    detail: expired[0] ? `it expired at ${expired[0].expirationDate}` : undefined,
   });
 
   return checks;

@@ -13,7 +13,7 @@ import path from "node:path";
 import { ethers } from "ethers";
 import { PaymentGatewayClient, assetChainId, createSenderSigner, signPaymentRequest } from "@atumlabs/payment-gateway-client";
 import { presentCredentials } from "./presentation.js";
-import { STUB_ATUM_ISSUER, issueKnownToAtum } from "./stub-issuer.js";
+import { STUB_ATUM_ISSUER, STUB_UNTRUSTED_ISSUER, issueKnownToAtum } from "./stub-issuer.js";
 import { startStubGateway } from "./stub-gateway.js";
 import { KNOWN_TO_ATUM } from "./checks.js";
 import { checkPresentation, type CheckId } from "./verify.js";
@@ -89,13 +89,11 @@ test("stub run: every check passes and the payment completes", async () => {
 const TAMPER_CASES: Array<[string, string[]]> = [
   ["env", ["It names this environment"]],
   ["replay", ["It names this payment"]],
-  [
-    "other-holder",
-    ["The presentation's holder is the account that signed the payment", "That account is the wallet the funds come from"],
-  ],
-  ["wrong-wallet", ["Every credential is about the holder"]],
-  ["untrusted-issuer", ["Every issuer is on this environment's trust list"]],
-  ["expired", ["No credential has expired"]],
+  ["other-holder", ["The presentation's holder is the account that signed the payment"]],
+  ["forged-document", ["The payment document is signed"]],
+  ["wrong-wallet", ["Known to Atum is about the holder"]],
+  ["untrusted-issuer", ["Known to Atum comes from Atum"]],
+  ["expired", ["Known to Atum has not expired"]],
   ["wrong-type", ["It carries a Known to Atum credential"]],
   ["missing", ["A presentation travels with the payment"]],
 ];
@@ -136,7 +134,7 @@ test("a real run checks the credential first, and sends nothing when it is about
   const env = realRunFiles(() => issueKnownToAtum("eip155:84532", ethers.Wallet.createRandom().address));
   const { exitCode, output } = await runClient(env);
   assert.equal(exitCode, 1, output);
-  assert.deepEqual(failedChecks(output), ["Every credential is about the holder"], output);
+  assert.deepEqual(failedChecks(output), ["Known to Atum is about the holder"], output);
   assert.match(output, /Fix the credential first/);
   assert.doesNotMatch(output, /Request pmt_/);
 });
@@ -203,6 +201,50 @@ test("the presentation names the payment's hash, which signing does not change",
       requiredType: KNOWN_TO_ATUM,
     });
     assert.ok(after.some((c) => c.id === "this-payment" && !c.passed), "an altered payment no longer matches");
+  } finally {
+    await gateway.close();
+  }
+});
+
+test("a partner credential rides along unchecked: Atum judges only Known to Atum", async () => {
+  const gateway = await startStubGateway({ trustedIssuers: [STUB_ATUM_ISSUER] });
+  try {
+    const wallet = ethers.Wallet.createRandom();
+    const client = new PaymentGatewayClient({ BASE: gateway.url });
+    const sourceAsset = "eip155:84532/erc20:0x036CbD53842c5426634e7929541eC2318f3dCF7e";
+    const request = await client.preparePaymentRequest({
+      depositor: wallet.address,
+      fulfillmentAmount: "50000",
+      maxSourceAmount: "50010",
+      sourceAsset,
+      destinationAccount: "0x000000000000000000000000000000000000dEaD",
+      destinationAsset: "eip155:42431/erc20:0x20c0000000000000000000000000000000000000",
+      requestId: "pmt_partner",
+    });
+    await signPaymentRequest(
+      request,
+      createSenderSigner(assetChainId(sourceAsset), { provider: "raw", privateKey: wallet.privateKey, pinnedAddress: wallet.address }),
+    );
+    // From another issuer, about another wallet, and expired: none of it is Atum's to judge.
+    const partner = issueKnownToAtum("eip155:84532", ethers.Wallet.createRandom().address, {
+      issuer: STUB_UNTRUSTED_ISSUER,
+      expiresAt: new Date(Date.now() - 60_000),
+      type: "PartnerCredential",
+    });
+    const body = await presentCredentials({
+      request,
+      wallet,
+      chainId: "eip155:84532",
+      credentials: [issueKnownToAtum("eip155:84532", wallet.address), partner],
+      domain: gateway.domain,
+    });
+
+    const checks = await checkPresentation(body as unknown as Record<string, unknown>, {
+      domain: gateway.domain,
+      trustedIssuers: [STUB_ATUM_ISSUER],
+      requiredType: KNOWN_TO_ATUM,
+    });
+    assert.deepEqual(checks.filter((c) => !c.passed).map((c) => c.id), []);
   } finally {
     await gateway.close();
   }

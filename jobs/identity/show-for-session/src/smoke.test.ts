@@ -74,8 +74,9 @@ test("stub run: nonce -> signed presentation -> key-bound token -> gateway calls
 const TAMPER_CASES: Array<[string, string, string]> = [
   ["env", "It names this environment", "401 INVALID_PRESENTATION"],
   ["replay", "It answers a nonce this service issued, unused", "401 CHALLENGE_REPLAYED"],
-  ["untrusted-issuer", "Every issuer is on this environment's trust list", "403 CREDENTIAL_UNTRUSTED"],
-  ["expired", "No credential has expired", "403 CREDENTIAL_MISSING"],
+  ["wrong-purpose", "It was signed to log in", "401 INVALID_PRESENTATION"],
+  ["untrusted-issuer", "Known to Atum comes from Atum", "403 CREDENTIAL_UNTRUSTED"],
+  ["expired", "Known to Atum has not expired", "403 CREDENTIAL_MISSING"],
   ["wrong-type", "It carries a Known to Atum credential", "403 CREDENTIAL_MISSING"],
 ];
 
@@ -117,7 +118,7 @@ test("a real run checks the credential first, and sends nothing when it is about
   const env = realRunFiles(() => issueKnownToAtum("eip155:84532", ethers.Wallet.createRandom().address));
   const { exitCode, output } = await runClient(env);
   assert.equal(exitCode, 1, output);
-  assert.deepEqual(failedChecks(output), ["Every credential is about the holder"], output);
+  assert.deepEqual(failedChecks(output), ["Known to Atum is about the holder"], output);
   assert.match(output, /Fix the credential first/);
 });
 

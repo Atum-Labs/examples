@@ -19,7 +19,6 @@ export type CheckId =
   | "attached"
   | "document-signed"
   | "holder-signed-payment"
-  | "holder-pays"
   | "this-payment"
   | "this-environment"
   | CredentialCheckId;
@@ -62,23 +61,15 @@ export async function checkPresentation(body: Record<string, unknown>, expect: E
     });
   }
 
-  checks.push({
-    id: "holder-signed-payment",
-    label: "The presentation's holder is the account that signed the payment",
-    passed: signer !== undefined && holder === signer,
-    detail: signer !== undefined && holder !== signer ? `holder ${holder}, payment signed by ${signer}` : undefined,
-  });
-
-  // The gateway's default: the holder is the wallet the funds come from. A business paying from
-  // its customer's wallet is a different case, with a credential about that wallet.
-  const source = (document as unknown as PaymentRequest).source;
-  const sourceAccount = source?.account?.toLowerCase() ?? "";
-  checks.push({
-    id: "holder-pays",
-    label: "That account is the wallet the funds come from",
-    passed: holder.endsWith(`:${sourceAccount}`) && sourceAccount !== "",
-    detail: holder.endsWith(`:${sourceAccount}`) ? undefined : `funds come from ${source?.account ?? "(none)"}`,
-  });
+  // With no verified signer there is no account to compare the holder with.
+  if (signer !== undefined) {
+    checks.push({
+      id: "holder-signed-payment",
+      label: "The presentation's holder is the account that signed the payment",
+      passed: holder === signer,
+      detail: holder !== signer ? `holder ${holder}, payment signed by ${signer}` : undefined,
+    });
+  }
 
   const requestHash = await computeRequestHash(document as unknown as PaymentRequest);
   checks.push({

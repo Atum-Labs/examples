@@ -21,10 +21,12 @@ import { STUB_ATUM_ISSUER, STUB_UNTRUSTED_ISSUER, issueKnownToAtum } from "./stu
 import { banner, detail, line, style, successBanner } from "./display.js";
 
 // Each one breaks one rule a session checks, so a run shows what that rule protects against.
-// The names are the ones show-for-each-payment uses for the same rules.
+// The names are the ones show-for-each-payment uses for the same rules; wrong-purpose is a
+// session's own.
 const TAMPERS = {
   env: "the presentation names a different environment",
   replay: "the presentation was made for an earlier session",
+  "wrong-purpose": "the presentation was signed for something other than logging in",
   "wrong-wallet": "the credential is about a different wallet",
   "untrusted-issuer": "the credential comes from an issuer this environment does not trust",
   expired: "the credential has expired",
@@ -157,10 +159,21 @@ function holderFor(creds: readonly unknown[]): string {
 }
 
 /**
- * For TAMPER=env and TAMPER=replay, the exchange is altered on the wire; every other case is a
- * credential the client presents as is.
+ * For TAMPER=env, replay and wrong-purpose, the exchange is altered on the wire; every other case
+ * is a credential the client presents as is.
  */
 async function tamperedFetch(): Promise<SessionFetch | undefined> {
+  if (TAMPER === "wrong-purpose") {
+    // The real service would also find the signature no longer matches; the stub does not verify it.
+    return async (url, init) => {
+      if (!url.endsWith("/v1/auth/token")) return fetch(url, init);
+      const form = new URLSearchParams(init.body);
+      const presentation = JSON.parse(form.get("subject_token") ?? "{}") as { proof?: Record<string, unknown> };
+      presentation.proof = { ...presentation.proof, proofPurpose: "assertionMethod" };
+      form.set("subject_token", JSON.stringify(presentation));
+      return fetch(url, { ...init, body: form.toString() });
+    };
+  }
   if (TAMPER === "env") {
     // The client signs for whatever environment the nonce names, so name another one.
     return async (url, init) => {
@@ -207,7 +220,7 @@ function report(verification: Verification): void {
       : `A check failed, so the service refuses with ${verification.refusal}. A session is always enforced: there is no audit stage.`,
   );
   detail(
-    style.dim("Not checked by the stub: the presentation's own signature, and the issuer's signature on each credential."),
+    style.dim("Not checked by the stub: the presentation's own signature, and the issuer's signature on Known to Atum."),
   );
 }
 

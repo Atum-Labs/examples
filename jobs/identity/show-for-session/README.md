@@ -4,7 +4,7 @@ The job: show your credential once, and be recognized on every gateway call for 
 
 An example client that requests an Atum **session token** with its **Known to Atum** credential and sends it on Payment Gateway calls, using [`@atumlabs/payment-gateway-client`](https://www.npmjs.com/package/@atumlabs/payment-gateway-client).
 
-A session token tells the Payment Gateway which wallet is calling. It is not permission to move money: every payment still carries its own signature. See [Session tokens](https://docs.atum.xyz/get-started/identity/session-tokens) for what a session changes.
+A session token tells the Payment Gateway which wallet is calling. It is not permission to move money: every payment still carries its own signature. See [Show ID for a session](https://docs.atum.xyz/get-started/identity/session-tokens) for what a session changes.
 
 This app shows the session on its own. To see it on every call of a real payment, run [`pgc-make-payments`](../../pgc-make-payments#session-token-optional) with `USE_SESSION_TOKEN=true`.
 
@@ -19,10 +19,10 @@ Both identity examples show the same credential. They differ in when you show it
 | The credential | Known to Atum | Known to Atum |
 | Shown | Once, in exchange for a token | With every payment |
 | The presentation names | A single-use nonce from the authorization service | One payment, by its hash |
-| A failed check | Always refused, with a code naming the rule | Depends on the environment's enforcement stage. Under audit and permissive the payment goes ahead, and the response looks the same |
-| A real run | Testnet and mainnet | Needs the environment value, which Atum does not publish yet |
+| A failed check | Always refused, with a code naming the rule | Depends on the environment's enforcement stage. The hosted testnet and mainnet run audit: the payment goes ahead, and the response looks the same |
+| A real run | Testnet and mainnet | Testnet and mainnet |
 
-A session accepts only a Known to Atum credential. A credential from another issuer cannot open one.
+A session accepts only Known to Atum, and only from Atum. A credential from another issuer cannot open one.
 
 ## How it works
 
@@ -46,11 +46,11 @@ const client = new PaymentGatewayClient({ BASE: gatewayUrl, session });
 | It names this environment | Reusing a testnet presentation on mainnet, or the reverse | `401 INVALID_PRESENTATION` |
 | It was signed to log in | A presentation signed for some other purpose | `401 INVALID_PRESENTATION` |
 | It carries a Known to Atum credential | A presentation with no credential Atum issued | `403 CREDENTIAL_MISSING` |
-| Every credential is about the holder | Presenting a credential issued to a different wallet | `403 CREDENTIAL_MISSING` |
-| Every issuer is on this environment's trust list | Credentials from issuers Atum has not admitted | `403 CREDENTIAL_UNTRUSTED` |
-| No credential has expired | Stale credentials | `403 CREDENTIAL_MISSING` |
+| Known to Atum comes from Atum | A Known to Atum credential from any other issuer | `403 CREDENTIAL_UNTRUSTED` |
+| Known to Atum is about the holder | Presenting a credential issued to a different wallet | `403 CREDENTIAL_MISSING` |
+| Known to Atum has not expired | A stale credential | `403 CREDENTIAL_MISSING` |
 
-The last four are the same checks [`show-for-each-payment`](../show-for-each-payment) runs, from the same [`src/checks.ts`](src/checks.ts). The stub does not verify the presentation's own signature, or the issuer's signature on each credential, because the published client exposes no verifier for them. The real service verifies both.
+The last four are the same checks [`show-for-each-payment`](../show-for-each-payment) runs, from the same [`src/checks.ts`](src/checks.ts). The stub does not verify the presentation's own signature, or the issuer's signature on Known to Atum, because the published client exposes no verifier for them. The real service verifies both.
 
 ## What a failed check does
 
@@ -102,13 +102,14 @@ No `.env` is needed. The client starts an in-process authorization service and g
 
 ### Break it on purpose
 
-`TAMPER` breaks one rule, and the run shows what catches it. The names are the same in both identity examples:
+`TAMPER` breaks one rule, and the run shows what catches it. The names are the same in both identity examples; `wrong-purpose` is a session's own:
 
 | `TAMPER=` | What it breaks | Caught by |
 | --- | --- | --- |
 | `env` | The presentation names a different environment | The service: `401 INVALID_PRESENTATION` |
 | `replay` | The presentation was made for an earlier session | The service: `401 CHALLENGE_REPLAYED` |
-| `untrusted-issuer` | The credential comes from an issuer this environment does not trust | The service: `403 CREDENTIAL_UNTRUSTED` |
+| `wrong-purpose` | The presentation was signed for something other than logging in | The service: `401 INVALID_PRESENTATION` |
+| `untrusted-issuer` | The Known to Atum credential comes from an issuer other than Atum | The service: `403 CREDENTIAL_UNTRUSTED` |
 | `expired` | The credential has expired | The service: `403 CREDENTIAL_MISSING` |
 | `wrong-type` | The credential is not a Known to Atum credential | The service: `403 CREDENTIAL_MISSING` |
 | `wrong-wallet` | The credential is about a different wallet | The client, before anything is sent |
@@ -136,7 +137,7 @@ CREDENTIAL_FILE=./credential.json  # your Known to Atum credential (gitignored)
 
 `AUTH_URL` defaults to production-testnet, and the gateway to the published client's default. Then `npm run token`.
 
-The client first checks your credential locally, as above, and sends nothing if it fails. The real service names only a refusal code, not the check that failed, so this is the place to catch it. It cannot check the trust list, which Atum does not publish. `TAMPER` is refused in a real run.
+The client first checks your credential locally, as above, and sends nothing if it fails. The real service names only a refusal code, not the check that failed, so this is the place to catch it. The local check does not cover the issuer: the service checks that Atum issued the credential. `TAMPER` is refused in a real run.
 
 ## Errors
 
@@ -166,6 +167,6 @@ src/
 
 ## Further reading
 
-- [Session tokens](https://docs.atum.xyz/get-started/identity/session-tokens)
-- [Credentials](https://docs.atum.xyz/get-started/identity/credentials): the Known to Atum credential
+- [Show ID for a session](https://docs.atum.xyz/get-started/identity/session-tokens)
+- [Known to Atum](https://docs.atum.xyz/get-started/identity/known-to-atum): the credential, and how Atum issues it
 - [`show-for-each-payment`](../show-for-each-payment): the same credential, shown on each payment

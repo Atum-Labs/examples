@@ -24,7 +24,8 @@ import { ENFORCEMENT_STAGES, startStubGateway, type Enforcement, type Verificati
 import { banner, corridorLabel, detail, formatAmount, line, assetName, style, successBanner } from "./display.js";
 
 // Each one breaks one rule the gateway checks, so a run shows what that rule protects against.
-// The names are the ones show-for-session uses for the same rules; other-holder is a payment's own.
+// The names are the ones show-for-session uses for the same rules; other-holder and
+// forged-document are a payment's own.
 const TAMPERS = {
   env: "the presentation names a different environment",
   replay: "the presentation was made for a different payment",
@@ -34,6 +35,7 @@ const TAMPERS = {
   "wrong-type": "the credential is not a Known to Atum credential",
   missing: "no presentation is attached",
   "other-holder": "a different account signed the presentation",
+  "forged-document": "the payment document carries a signature made for another payment",
 } as const;
 type Tamper = keyof typeof TAMPERS;
 
@@ -51,8 +53,8 @@ const FULFILLMENT_AMOUNT = "50000";
 const MAX_SOURCE_AMOUNT = "50010";
 
 // A real payment needs the wallet a Known to Atum credential was issued to, that credential, and
-// the environment value the gateway compares the presentation against, which the gateway does
-// not publish. A funded wallet, too: a real payment moves testnet funds.
+// the environment value the gateway compares the presentation against, which is not derived from
+// the gateway URL. A funded wallet, too: a real payment moves testnet funds.
 if (!USE_STUB_GATEWAY && (!PRIVATE_KEY || !CREDENTIAL_FILE || !PRESENTATION_DOMAIN || !DEST_ADDRESS)) {
   console.error(
     "Error: PRIVATE_KEY, CREDENTIAL_FILE, PRESENTATION_DOMAIN and DEST_ADDRESS are required in .env when " +
@@ -125,7 +127,7 @@ async function main(): Promise<void> {
     let submitted: { payment_id?: string; status?: string } | undefined;
     let refusal: string | undefined;
     try {
-      // The published client's PaymentRequest type does not model `presentation` yet, so the
+      // The published client's PaymentRequest type does not model `presentation`, so the
       // body is passed as a PaymentRequest; the field is sent as is.
       submitted = await client.payments.submitPayment({ requestBody: body as PaymentRequest });
     } catch (error) {
@@ -238,6 +240,12 @@ async function present(
     const { presentation: _own, ...document } = await presentCredentials(options);
     return { ...document, presentation: theirs.presentation };
   }
+  if (TAMPER === "forged-document") {
+    // The payer's own signature, lifted from another payment's document.
+    const other = await presentCredentials({ ...options, request: await prepare(client, `${requestId}-other`) });
+    const own = await presentCredentials(options);
+    return { ...own, proof: other.proof };
+  }
   return presentCredentials(options);
 }
 
@@ -282,7 +290,7 @@ function report(verification: Verification): void {
     detail("A real gateway answers this payment exactly as it answers a verified one; the failure is only in Atum's logs.");
   }
   detail(
-    style.dim("Not checked by the stub: the presentation's own signature, and the issuer's signature on each credential."),
+    style.dim("Not checked by the stub: the presentation's own signature, and the issuer's signature on Known to Atum."),
   );
 }
 

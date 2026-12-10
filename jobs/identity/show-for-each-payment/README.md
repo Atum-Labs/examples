@@ -17,8 +17,8 @@ Both identity examples show the same credential. They differ in when you show it
 | The credential | Known to Atum | Known to Atum |
 | Shown | Once, in exchange for a token | With every payment |
 | The presentation names | A single-use nonce from the authorization service | One payment, by its hash |
-| A failed check | Always refused, with a code naming the rule | Depends on the environment's enforcement stage. Under audit and permissive the payment goes ahead, and the response looks the same |
-| A real run | Testnet and mainnet | Needs the environment value, which Atum does not publish yet |
+| A failed check | Always refused, with a code naming the rule | Depends on the environment's enforcement stage. The hosted testnet and mainnet run audit: the payment goes ahead, and the response looks the same |
+| A real run | Testnet and mainnet | Testnet and mainnet |
 
 ## Three signatures, one payment
 
@@ -57,20 +57,22 @@ await client.payments.submitPayment({ requestBody: { ...document, presentation }
 | Check | What it stops |
 | --- | --- |
 | A presentation travels with the payment | A payment from an account the gateway knows nothing about |
+| The payment document is signed | A document whose signature was made for something else |
 | The presentation's holder is the account that signed the payment | Attaching someone else's identity to your payment |
-| That account is the wallet the funds come from | Claiming an identity for a wallet you are not paying from |
 | It names this payment | Lifting a presentation off one payment and reusing it on another |
 | It names this environment | Reusing a testnet presentation on mainnet, or the reverse |
 | It carries a Known to Atum credential | A presentation with no credential Atum issued |
-| Every credential is about the holder | Presenting a credential issued to a different wallet |
-| Every issuer is on this environment's trust list | Credentials from issuers Atum has not admitted. Today every environment trusts only Atum |
-| No credential has expired | Stale credentials |
+| Known to Atum comes from Atum | A Known to Atum credential from any other issuer |
+| Known to Atum is about the holder | Presenting a credential issued to a different wallet |
+| Known to Atum has not expired | A stale credential |
 
-The last four are the same checks [`show-for-session`](../show-for-session) runs, from the same [`src/checks.ts`](src/checks.ts). The stub does not verify the presentation's own signature, or the issuer's signature on each credential, because the published client exposes no verifier for them. The real gateway verifies the presentation's signature always, and credential signatures where it is configured to.
+The last four are the same checks [`show-for-session`](../show-for-session) runs, from the same [`src/checks.ts`](src/checks.ts). They judge Known to Atum only. Any other credential in the presentation, such as a partner credential, is passed through unchanged: Atum does not check it, and the business that receives the payment decides whether to trust it.
+
+The stub does not verify the presentation's own signature, or the issuer's signature on Known to Atum, because the published client exposes no verifier for them. The real gateway verifies the presentation's signature always, and the issuer's signature where the environment is configured to.
 
 ## What a failed check does
 
-It depends on the environment's enforcement stage:
+It depends on the environment's enforcement stage. The hosted testnet and mainnet run `audit`.
 
 | Stage | Every check passes | A check fails |
 | --- | --- | --- |
@@ -87,8 +89,7 @@ Under strict, a rejected payment never started, so its `request_id` is still unu
 - Node.js 22+
 - For a real payment (not the stub):
   - the **Known to Atum** credential Atum issued to your wallet during onboarding, saved as JSON;
-  - that wallet's private key, funded with Base Sepolia USDC;
-  - the environment value the gateway expects (see [A real payment](#a-real-payment)).
+  - that wallet's private key, funded with Base Sepolia USDC.
 
 ## Quickstart
 
@@ -118,18 +119,19 @@ Status: completed
 
 ### Break it on purpose
 
-`TAMPER` breaks one rule, and the run shows what catches it. The names are the same in both identity examples, and `other-holder` is a payment's own:
+`TAMPER` breaks one rule, and the run shows what catches it. The names are the same in both identity examples; `other-holder` and `forged-document` are a payment's own:
 
 | `TAMPER=` | What it breaks | Caught by |
 | --- | --- | --- |
 | `env` | The presentation names a different environment | It names this environment |
 | `replay` | The presentation was made for a different payment | It names this payment |
-| `untrusted-issuer` | The credential comes from an issuer this environment does not trust | Every issuer is on this environment's trust list |
-| `expired` | The credential has expired | No credential has expired |
+| `untrusted-issuer` | The Known to Atum credential comes from an issuer other than Atum | Known to Atum comes from Atum |
+| `expired` | The credential has expired | Known to Atum has not expired |
 | `wrong-type` | The credential is not a Known to Atum credential | It carries a Known to Atum credential |
-| `wrong-wallet` | The credential is about a different wallet | Every credential is about the holder |
+| `wrong-wallet` | The credential is about a different wallet | Known to Atum is about the holder |
 | `missing` | No presentation is attached | A presentation travels with the payment |
-| `other-holder` | A different account signed the presentation | The holder is the account that signed, and the wallet that pays |
+| `other-holder` | A different account signed the presentation | The presentation's holder is the account that signed the payment |
+| `forged-document` | The payment document carries a signature made for another payment | The payment document is signed |
 
 Each one completes under the default `audit` stage. Add `ENFORCEMENT=strict` to see the payment rejected:
 
@@ -149,20 +151,20 @@ Set in `.env`:
 USE_STUB_GATEWAY=false
 PRIVATE_KEY=0x...                           # the funded wallet your credential is issued to
 CREDENTIAL_FILE=./credential.json           # your Known to Atum credential (gitignored)
-PRESENTATION_DOMAIN=did:web:testnet.atum.xyz
+PRESENTATION_DOMAIN=did:web:testnet.atum.network
 DEST_ADDRESS=0x...                          # where the payment goes
 RPC_URL=https://sepolia.base.org            # to approve the source token, once
 ```
 
 The gateway defaults to the published client's. Then `npm run pay`. This moves testnet funds.
 
-The client first checks your credential locally, and sends nothing if it fails. The gateway's answer will not tell you whether the presentation passed, so this is the place to catch it. It cannot check the trust list, which Atum does not publish. `TAMPER` and `ENFORCEMENT` are refused in a real run.
+The client first checks your credential locally, and sends nothing if it fails. The gateway's answer will not tell you whether the presentation passed, so this is the place to catch it. The local check does not cover the issuer: the gateway checks that Atum issued the credential. `TAMPER` and `ENFORCEMENT` are refused in a real run.
 
-Three things are not settled yet:
+Good to know before a real run:
 
-- **The environment value.** A presentation must name the environment exactly, and it is not derived from the gateway URL. Atum does not publish the gateway's value. `did:web:testnet.atum.xyz` is the value the testnet authorization service names, and on mainnet it names `did:web:atum.xyz`. That the gateway expects the same value is not yet confirmed.
-- **The public API does not describe the field.** The gateway reads `presentation` on `POST /v1/payments`, but the Payment Gateway API reference and the client's `PaymentRequest` type do not include it yet. The example sends it anyway.
-- **You cannot see the result.** Nothing in the response says whether your presentation passed, unless the environment enforces strictly and rejects it.
+- **The environment value.** A presentation names the environment exactly, and the value is not derived from the gateway URL. A payment names `did:web:testnet.atum.network` on the hosted testnet, and `did:web:atum.network` on mainnet. A session names a different value, which the authorization service sends with each nonce.
+- **The client's type does not model the field.** The gateway reads `presentation` on `POST /v1/payments`. The `PaymentRequest` type in `@atumlabs/payment-gateway-client` 6.0.0 has no such field, so the example passes the body as is.
+- **The response does not say whether the presentation passed.** Under audit, which the hosted testnet and mainnet run, a payment with a failed presentation is answered exactly as one that passed. The result is in Atum's logs.
 
 ## Testing
 
@@ -170,7 +172,7 @@ Three things are not settled yet:
 npm test
 ```
 
-Runs the client once per `TAMPER` value and checks that only the expected check fails, that audit lets the payment through, and that strict rejects it. Also checks that a real run sends nothing when the credential fails locally, that the presentation names the payment's hash, and that altering the payment breaks that binding. No gateway, funds, credential or key are needed.
+Runs the client once per `TAMPER` value and checks that only the expected check fails, that audit lets the payment through, and that strict rejects it. Also checks that a real run sends nothing when the credential fails locally, that the presentation names the payment's hash, that altering the payment breaks that binding, and that a partner credential in the same presentation fails no check. No gateway, funds, credential or key are needed.
 
 ## Project structure
 
@@ -189,7 +191,7 @@ src/
 
 ## Further reading
 
-- [What is Atum ID?](https://docs.atum.xyz/get-started/identity/overview)
-- [Credentials](https://docs.atum.xyz/get-started/identity/credentials)
-- [Verifiable presentations](https://docs.atum.xyz/get-started/identity/verifiable-presentation)
+- [Known to Atum](https://docs.atum.xyz/get-started/identity/known-to-atum)
+- [Show ID for every payment](https://docs.atum.xyz/get-started/identity/show-id-for-every-payment)
+- [Bring your own credential](https://docs.atum.xyz/get-started/identity/bring-your-own-credential): what a partner credential is, and how the merchant checks it
 - [`show-for-session`](../show-for-session): the same credential, shown once per session

@@ -8,7 +8,7 @@
 //
 // It checks a presentation the way the real service does: it must answer a nonce this service
 // issued, unused, for this environment, and carry an unexpired Known to Atum credential about the
-// holder from an issuer on the trust list. It refuses with the code the real service uses for the
+// holder, issued by Atum. It refuses with the code the real service uses for the
 // first rule broken. Unlike the real service it does not verify signatures (see checks.ts), and it
 // reports every check it made, which the real service keeps to its logs.
 
