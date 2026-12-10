@@ -9,7 +9,7 @@ During early access this repo is the **source of truth**: where anything else (t
 | Folder | What's in it | Run in CI |
 | --- | --- | --- |
 | [`jobs/`](jobs) | Granular apps, one job each: pay or accept a payment over x402 or MPP, or pay through the Payment Gateway client. Each starts in stub mode with no funds. Copy the parts you need | Yes, on every change |
-| [`demos/`](demos) | End-to-end solutions, with or without a UI, built from the jobs. They show what you can build, and may need outside accounts or real funds | No |
+| [`demos/`](demos) | End-to-end solutions, with or without a UI, built from the jobs. They show what you can build, and may need outside accounts or real funds | Only a demo that opts in, with its stub-mode tests. Funded runs, never |
 
 Start with a job. The [jobs README](jobs/README.md) covers the first run, the tests, and funded settlement.
 
