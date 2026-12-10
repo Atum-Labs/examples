@@ -39,8 +39,8 @@ The demo's roles:
 
 - **Issuer** ([`src/issuer.ts`](src/issuer.ts)): signs the credential, with a key generated per run. Its vocabulary is [`context.jsonld`](context.jsonld).
 - **Agent directory** ([`src/directory.ts`](src/directory.ts)): in memory. Maps an agent ID to the wallet that claimed it and to the agent's keys, each `current` or `revoked`.
-- **Agent** ([`src/agent.ts`](src/agent.ts)): an x402 payer, as in [`x402-make-payments`](../../x402-make-payments).
-- **Merchant** ([`src/merchant.ts`](src/merchant.ts), [`src/checks.ts`](src/checks.ts)): gates `GET /dataset` behind payment, as in [`x402-accept-payments`](../../x402-accept-payments), and runs [five checks](#the-merchants-checks) before it calls Atum.
+- **Agent** ([`src/agent.ts`](src/agent.ts)): an x402 payer, as in [`x402-make-payments`](../../jobs/x402-make-payments).
+- **Merchant** ([`src/merchant.ts`](src/merchant.ts), [`src/checks.ts`](src/checks.ts)): gates `GET /dataset` behind payment, as in [`x402-accept-payments`](../../jobs/x402-accept-payments), and runs [five checks](#the-merchants-checks) before it calls Atum.
 
 A payment, step by step (these are the steps `npm start` prints):
 
@@ -231,7 +231,7 @@ From the repo root, `npm run test:demos` runs the same, and `npm run test:e2e:de
 
 ## Settlement outcomes
 
-Settlement behaves as in [`x402-accept-payments`](../../x402-accept-payments/README.md#settlement-outcomes): when it outruns the gateway's synchronous window (~30s), the merchant answers that the payment is still settling, and the agent re-attempts the same purchase until it has an outcome. Each attempt is fresh: the agent signs a new presentation bound to it, and the attempt resolves onto the original payment.
+Settlement behaves as in [`x402-accept-payments`](../../jobs/x402-accept-payments/README.md#settlement-outcomes): when it outruns the gateway's synchronous window (~30s), the merchant answers that the payment is still settling, and the agent re-attempts the same purchase until it has an outcome. Each attempt is fresh: the agent signs a new presentation bound to it, and the attempt resolves onto the original payment.
 
 The merchant runs all five checks before a purchase first reaches Atum. A re-attempt of a purchase Atum has already taken (the same wallet, purchase identifier and `request_id`) is checked only for `bound-to-payment`, because it was paid for when every check passed: the wallet's fresh signature over the new attempt is what ties it to that purchase, so neither the credential nor the agent key is checked again. The merchant remembers such a purchase for 10 minutes from Atum's first answer; a re-attempt after that is checked in full. So if the agent's key is revoked while its payment settles, that purchase is still delivered, and the next purchase with the key is refused. If the merchant answers a re-attempt without a settlement report (for example `429` from the rate limit), the agent keeps re-attempting, and names the payment if it gives up.
 
@@ -272,7 +272,7 @@ src/
 
 ## Further reading
 
-- [`x402-accept-payments`](../../x402-accept-payments) and [`x402-make-payments`](../../x402-make-payments) — the x402 merchant and payer, without credentials
+- [`x402-accept-payments`](../../jobs/x402-accept-payments) and [`x402-make-payments`](../../jobs/x402-make-payments) — the x402 merchant and payer, without credentials
 - [Settlement proof](../../docs/settlement-proof.md) — verify a real settlement on-chain
 - [W3C Verifiable Credentials Data Model](https://www.w3.org/TR/vc-data-model/)
 - [x402 Facilitator API reference](https://docs.atum.xyz/api-reference/x402/introduction)
