@@ -163,7 +163,6 @@ The client first checks your credential locally, and sends nothing if it fails. 
 Good to know before a real run:
 
 - **The environment value.** A presentation names the environment exactly, and the value is not derived from the gateway URL. A payment names `did:web:testnet.atum.network` on the hosted testnet, and `did:web:atum.network` on mainnet. A session names a different value, which the authorization service sends with each nonce.
-- **The client's type does not model the field.** The gateway reads `presentation` on `POST /v1/payments`. The `PaymentRequest` type in `@atumlabs/payment-gateway-client` 6.0.0 has no such field, so the example passes the body as is.
 - **The response does not say whether the presentation passed.** Under audit, which the hosted testnet and mainnet run, a payment with a failed presentation is answered exactly as one that passed. The result is in Atum's logs.
 
 ## Testing

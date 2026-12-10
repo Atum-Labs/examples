@@ -127,9 +127,7 @@ async function main(): Promise<void> {
     let submitted: { payment_id?: string; status?: string } | undefined;
     let refusal: string | undefined;
     try {
-      // The published client's PaymentRequest type does not model `presentation`, so the
-      // body is passed as a PaymentRequest; the field is sent as is.
-      submitted = await client.payments.submitPayment({ requestBody: body as PaymentRequest });
+      submitted = await client.payments.submitPayment({ requestBody: body });
     } catch (error) {
       const gwError = getErrorResponse(error);
       if (!gwError) throw error;
@@ -255,7 +253,7 @@ function describe(body: PresentedPayment): void {
     line("🪪", "No presentation attached");
     return;
   }
-  const [credential] = presentation.verifiableCredential as Array<{
+  const [credential] = presentation.verifiableCredential as unknown as Array<{
     type: string[];
     issuer: string;
     expirationDate: string;
