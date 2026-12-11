@@ -1,0 +1,17 @@
+{
+  "_source": "Atum refund message signed with test keys (65-byte signature, v = 27 or 28); releaser key = keccak256(\"refund-admin fixture releaser\"), other signer key = keccak256(\"refund-admin fixture other signer\")",
+  "payment_id": "0xefd47aa3f3d41447e98ba5740691762ff58fd051db218e1ef490dac919b6196a",
+  "refund_signature": {
+    "message_hash": "cba1f3e5de3b4672f9a9b4bbfcefa0d4ce3f443346ad384ac3a0b220bf7b65fa",
+    "message_prehash": "{\"types\":{\"EIP712Domain\":[{\"name\":\"name\",\"type\":\"string\"},{\"name\":\"version\",\"type\":\"string\"},{\"name\":\"chainId\",\"type\":\"uint256\"},{\"name\":\"verifyingContract\",\"type\":\"address\"}],\"RefundWitness\":[{\"name\":\"depositId\",\"type\":\"bytes32\"},{\"name\":\"quoteHash\",\"type\":\"bytes32\"},{\"name\":\"depositRequestHash\",\"type\":\"bytes32\"},{\"name\":\"destinationHash\",\"type\":\"bytes32\"},{\"name\":\"depositor\",\"type\":\"address\"},{\"name\":\"token\",\"type\":\"address\"},{\"name\":\"amount\",\"type\":\"uint256\"},{\"name\":\"feeAmount\",\"type\":\"uint256\"},{\"name\":\"reserver\",\"type\":\"address\"},{\"name\":\"releaser\",\"type\":\"address\"},{\"name\":\"settler\",\"type\":\"address\"}]},\"primaryType\":\"RefundWitness\",\"domain\":{\"name\":\"Escrow\",\"version\":\"3\",\"chainId\":\"0xa4b1\",\"verifyingContract\":\"0x815d450F443466d52D3c1fB7a57D74D463D1E6F0\",\"salt\":\"\"},\"message\":{\"amount\":\"5000\",\"depositId\":\"0xefd47aa3f3d41447e98ba5740691762ff58fd051db218e1ef490dac919b6196a\",\"depositRequestHash\":\"0xf034202f2694784f38b36628ff6ca802c4e81b7251bac4b2f710150e2831341b\",\"depositor\":\"0x85A0bcaA77C855A0F48f0c589642F35062A47F85\",\"destinationHash\":\"0xd6e8b8d4169833a99119e7a44acdfeda7e43ac462dcdace3b943c296e810a3ac\",\"feeAmount\":\"0\",\"quoteHash\":\"0xc8d0944e1dc9a9e4e9704ddc23b62149ac95b71c389ea7ad67006e5c0b6fc161\",\"releaser\":\"0x25B9338eF2D66Ece482663EC9897b21d603eADDB\",\"reserver\":\"0xA8062A58adBF640D4eA994da355C124F5866720C\",\"settler\":\"0x00000000000000000000000000000000000057e7\",\"token\":\"0xaf88d065e77c8cC2239327C5EDb3A432268e5831\"}}",
+    "signature": "0x5397e42ed5d2a740957d3f39c7f0fd88e1fad5d3ba561807b1016b661ed197634476872214c5d6aec8b7a410da04bbdad9da05a5f58e441fa1123b85ecace43a1b"
+  },
+  "status": "refund_available",
+  "transactions": {
+    "deposit": {
+      "block_number": 400000000,
+      "chain_id": "eip155:42161",
+      "transaction_hash": "0x74d11988d8b23be2eae2a00287fb91ebf71b29250c2cf6096512f18b3032d31b"
+    }
+  }
+}
