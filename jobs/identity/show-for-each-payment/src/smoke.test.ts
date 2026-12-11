@@ -185,7 +185,7 @@ test("the presentation names the payment's hash, which signing does not change",
     assert.equal(body.presentation?.holder, `did:pkh:eip155:84532:${wallet.address.toLowerCase()}`);
     assert.deepEqual(body.presentation?.type, ["VerifiablePresentation", "PaymentRequestEnvelope"]);
 
-    const checks = await checkPresentation(body as unknown as Record<string, unknown>, {
+    const checks = await checkPresentation(body, {
       domain: gateway.domain,
       trustedIssuers: [STUB_ATUM_ISSUER],
       requiredType: KNOWN_TO_ATUM,
@@ -195,7 +195,7 @@ test("the presentation names the payment's hash, which signing does not change",
 
     // Changing the payment after the presentation was made breaks the binding.
     const altered = { ...body, fulfillment_amount: "50001" };
-    const after = await checkPresentation(altered as unknown as Record<string, unknown>, {
+    const after = await checkPresentation(altered, {
       domain: gateway.domain,
       trustedIssuers: [STUB_ATUM_ISSUER],
       requiredType: KNOWN_TO_ATUM,
@@ -239,7 +239,7 @@ test("a partner credential rides along unchecked: Atum judges only Known to Atum
       domain: gateway.domain,
     });
 
-    const checks = await checkPresentation(body as unknown as Record<string, unknown>, {
+    const checks = await checkPresentation(body, {
       domain: gateway.domain,
       trustedIssuers: [STUB_ATUM_ISSUER],
       requiredType: KNOWN_TO_ATUM,
