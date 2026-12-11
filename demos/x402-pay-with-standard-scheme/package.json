@@ -1,0 +1,23 @@
+{
+  "name": "x402-pay-with-standard-scheme",
+  "private": true,
+  "type": "module",
+  "description": "Demo: an AI agent in Muse pays a live x402 API on Base from a Privy wallet on Arbitrum, through Atum",
+  "engines": {
+    "node": ">=24.3"
+  },
+  "scripts": {
+    "test": "node --test --test-timeout=60000"
+  },
+  "dependencies": {
+    "@atumlabs/payment-gateway-client": "6.0.0",
+    "@x402/core": "2.17.0",
+    "@x402/evm": "2.17.0",
+    "ethers": "6.17.0",
+    "viem": "2.58.1"
+  },
+  "devDependencies": {
+    "@x402/express": "2.17.0",
+    "express": "4.21.2"
+  }
+}

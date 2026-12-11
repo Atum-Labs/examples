@@ -134,3 +134,4 @@ src/
 
 - [Atum documentation](https://docs.atum.xyz)
 - [x402 protocol](https://x402.org)
+- [`demos/x402-pay-with-standard-scheme`](../../demos/x402-pay-with-standard-scheme): this payment inside an AI agent, paying a live merchant on mainnet. The demo imports this job's `entry.ts`, `authorization.ts`, and `chain.ts`, so a change to them changes the demo: run its tests too.

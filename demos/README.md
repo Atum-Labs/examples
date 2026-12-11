@@ -9,3 +9,4 @@ For how a payment or a presentation works, the jobs are the source of truth. Whe
 | Demo | What it shows |
 | --- | --- |
 | [`bring-your-own-credential`](bring-your-own-credential) | An AI agent pays a merchant with a credential from a third-party issuer. The merchant checks the credential, and the agent's current key, before Atum settles the payment |
+| [`x402-pay-with-standard-scheme`](x402-pay-with-standard-scheme) | An AI agent in Muse pays an x402 merchant on the standard scheme from a Privy server wallet that a policy limits, built on [`x402-make-payments-standard-scheme`](../jobs/x402-make-payments-standard-scheme). The shared parts live in [`kit`](kit) |
