@@ -137,6 +137,8 @@ export const settings = {
     ? RAW_DEST_ADDRESS
     : "0x000000000000000000000000000000000000dEaD",
   sourceNetwork: SOURCE_NETWORK,
+  /** The source token's address, as SOURCE_ASSET names it. */
+  sourceToken: SOURCE_ASSET,
   sourceAsset: `${SOURCE_NETWORK}/erc20:${SOURCE_ASSET}`,
   destinationAsset: `${DEST_NETWORK}/erc20:${DEST_ASSET}`,
   fulfillmentAmount: FULFILLMENT_AMOUNT,
