@@ -710,6 +710,161 @@ test("a real-mode merchant never answers /v1/defaults for its own corridor", asy
   });
 });
 
+// --- real-mode sale log (fake facilitator + gateway, no funds) ---------------
+
+const REAL_PAYMENT_ID = `0x${"ab".repeat(32)}`;
+const DEPOSIT_HASH = `0x${"11".repeat(32)}`;
+const PAYOUT_HASH = `0x${"22".repeat(32)}`;
+
+interface FakeNetwork {
+  /** GATEWAY_URL, under a path standing in for a credential the logs must never print. */
+  gatewayUrl: string;
+  facilitatorUrl: string;
+  statusLookups(): number;
+}
+
+// Answers what a real-mode merchant calls: /v1/defaults at boot, the facilitator's verify and
+// settle, and the payment's status. The status answer waits for `statusAnswer` to settle.
+async function withFakeNetwork(
+  statusAnswer: Promise<{ code: number; body?: unknown }>,
+  fn: (network: FakeNetwork) => Promise<void>,
+): Promise<void> {
+  const prefix = "/s3cret-path";
+  let lookups = 0;
+  const json = (res: http.ServerResponse, code: number, body: unknown) =>
+    res.writeHead(code, { "content-type": "application/json" }).end(JSON.stringify(body));
+  const server = http.createServer((req, res) => {
+    const u = new URL(req.url ?? "/", "http://localhost");
+    const route = u.pathname.startsWith(prefix) ? u.pathname.slice(prefix.length) : "";
+    if (route === "/v1/defaults") {
+      json(res, 200, {
+        chain_id: u.searchParams.get("chain_id"),
+        escrow_contract: "0x00000000000000000000000000000000000000e1",
+        quote_selector: "0x00000000000000000000000000000000000000e2",
+        fulfillment_proxy: "0x00000000000000000000000000000000000000e3",
+        fulfillment_verifier: { account: "0x00000000000000000000000000000000000000e4", endpoint: "http://127.0.0.1:1/verify" },
+      });
+    } else if (route === "/x402/v1/verify") {
+      json(res, 200, { isValid: true, payer: "0x00000000000000000000000000000000000000a1" });
+    } else if (route === "/x402/v1/settle") {
+      // The gateway's settled answer: the payout's hash and chain, the payment id, no deposit.
+      json(res, 200, {
+        success: true,
+        transaction: PAYOUT_HASH,
+        network: "eip155:42431",
+        payer: "0x00000000000000000000000000000000000000a1",
+        extensions: { atum: { paymentId: REAL_PAYMENT_ID, state: "finalizing" } },
+      });
+    } else if (route === `/v1/payments/${REAL_PAYMENT_ID}/status`) {
+      lookups++;
+      void statusAnswer.then(({ code, body }) => json(res, code, body ?? {}));
+    } else {
+      res.writeHead(404).end();
+    }
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as net.AddressInfo;
+  const gatewayUrl = `http://127.0.0.1:${port}${prefix}`;
+  try {
+    await fn({ gatewayUrl, facilitatorUrl: `${gatewayUrl}/x402/v1`, statusLookups: () => lookups });
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}
+
+// The merchant logs a sale after serving it, so its lines can trail the payer's exit.
+async function waitForOutput(output: () => string, pattern: RegExp, timeoutMs = 10_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!pattern.test(output())) {
+    if (Date.now() > deadline) assert.fail(`timed out waiting for ${pattern} in the merchant log:\n${output()}`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
+// Any decodable payment header: the fake facilitator approves whatever it is sent.
+const ANY_PAYMENT = Buffer.from(JSON.stringify({ x402Version: 2, payload: { paymentRequest: {} } })).toString("base64");
+
+function realEnv(network: FakeNetwork): Record<string, string> {
+  return {
+    USE_STUB_FACILITATOR: "false",
+    GATEWAY_URL: network.gatewayUrl,
+    FACILITATOR_URL: network.facilitatorUrl,
+    DEST_ADDRESS: "0x00000000000000000000000000000000000000d1",
+  };
+}
+
+test("a real-mode merchant serves first, then logs the payment, its source deposit and its payout", async () => {
+  let answerStatus!: (answer: { code: number; body?: unknown }) => void;
+  const statusAnswer = new Promise<{ code: number; body?: unknown }>((resolve) => (answerStatus = resolve));
+  await withFakeNetwork(statusAnswer, async (network) => {
+    await withMerchant(4079, realEnv(network), async ({ url, output }) => {
+      // The status answer is held, so a merchant that waited on it before serving times out here.
+      const res = await fetch(url, { headers: { "PAYMENT-SIGNATURE": ANY_PAYMENT }, signal: AbortSignal.timeout(10_000) });
+      assert.equal(res.status, 200);
+      assert.match(await res.text(), /Report delivered/);
+
+      answerStatus({
+        code: 200,
+        body: {
+          payment_id: REAL_PAYMENT_ID,
+          status: "finalizing",
+          transactions: {
+            deposit: { transaction_hash: DEPOSIT_HASH, chain_id: "eip155:84532" },
+            fulfillment: { transaction_hash: PAYOUT_HASH, chain_id: "eip155:42431" },
+          },
+        },
+      });
+      await waitForOutput(output, /source deposit:/);
+      const sale = output().slice(output().indexOf("✅"));
+      assert.deepEqual(sale.trimEnd().split("\n"), [
+        `✅  → 200: settled — payment ${REAL_PAYMENT_ID} (finalizing: payout on chain, not yet final)`,
+        "   Destination  Tempo (Moderato) pathUSD — arrived",
+        `   destination payout: https://explore.testnet.tempo.xyz/tx/${PAYOUT_HASH}`,
+        `   source deposit:     https://sepolia.basescan.org/tx/${DEPOSIT_HASH}`,
+      ]);
+      assert.equal(network.statusLookups(), 1);
+      assert.match(output(), /real facilitator http:\/\/127\.0\.0\.1:\d+ · corridor from http:\/\/127\.0\.0\.1:\d+\/v1\/defaults/);
+      assert.doesNotMatch(output(), /s3cret-path/, "the merchant must name the gateway by origin only");
+    });
+  });
+});
+
+test("a failed status lookup still logs the payout, names the gateway by origin, and never fails the sale", async () => {
+  await withFakeNetwork(Promise.resolve({ code: 503 }), async (network) => {
+    await withMerchant(4080, realEnv(network), async ({ url, output }) => {
+      const res = await fetch(url, { headers: { "PAYMENT-SIGNATURE": ANY_PAYMENT } });
+      assert.equal(res.status, 200);
+      await waitForOutput(output, /source deposit not shown/);
+      const origin = new URL(network.gatewayUrl).origin;
+      assert.match(output(), new RegExp(`destination payout: https://explore\\.testnet\\.tempo\\.xyz/tx/${PAYOUT_HASH}`));
+      assert.ok(
+        output().includes(`   (source deposit not shown: GET /v1/payments/{id}/status at ${origin} answered HTTP 503)`),
+        output(),
+      );
+      assert.doesNotMatch(output(), /source deposit:/);
+      assert.doesNotMatch(output(), /s3cret-path/);
+    });
+  });
+});
+
+test("a stub merchant reads no payment status", async () => {
+  await withFakeNetwork(Promise.resolve({ code: 200 }), async (network) => {
+    await withMerchant(4081, { ...STUB_ENV, GATEWAY_URL: network.gatewayUrl }, async ({ url, output }) => {
+      const result = await runClient({
+        PRIVATE_KEY: randomPrivateKey(),
+        MERCHANT_URL: url,
+        RPC_URL: "",
+        GATEWAY_URL: stubGateway(url),
+      });
+      assertPaid(result, "client");
+      await waitForOutput(output, /arrived \(stub\)/);
+      assert.equal(network.statusLookups(), 0);
+      assert.doesNotMatch(output(), /source deposit|destination payout/);
+    });
+  });
+});
+
 // A trust source that repeats the stub merchant's own /v1/defaults answer for every chain
 // but vouches for a different escrow. Mirroring the merchant keeps every other anchor and
 // every token identical to its 402, so the escrow is the only thing a payer can object to.
@@ -788,7 +943,7 @@ test("the payer refuses the stub merchant when its trust source does not vouch f
 //
 // Runs only when RUN_REAL_E2E=1 and a funded PRIVATE_KEY is set. It settles a real
 // payment against the hosted facilitator + gateway and asserts the merchant logged a
-// real settlement tx — failing loudly if it sees the stub marker, so it can never
+// real payment and its payout tx — failing loudly if it sees the stub marker, so it can never
 // give a false pass.
 //
 // Optional overrides: FACILITATOR_URL, GATEWAY_URL, DEST_ADDRESS; the corridor itself
@@ -928,27 +1083,19 @@ function attemptSummary(clientLog: string): string {
 function printSettlementReport(protocol: string, dir: Direction, merchantLog: string, clientLog: string): void {
   const amount = process.env.FULFILLMENT_AMOUNT ?? "50000";
   const dest = process.env.DEST_ADDRESS ?? "(unset)";
-  const deposit = merchantLog.match(/source deposit:\s*(\S+)/)?.[1];
+  const paymentId = merchantLog.match(/settled — payment (\S+)/)?.[1];
+  const deposit = merchantLog.match(/source deposit:\s*(\S+)/)?.[1] ?? "(see merchant log)";
   const payout = merchantLog.match(/destination payout:\s*(\S+)/)?.[1];
-  // x402's /settle often reports only the fulfillment (settlement) tx, not a separate
-  // source-deposit hash — surface whichever legs the facilitator named, as clickable links.
-  const settlementTx = merchantLog.match(/settlement tx:\s*(\S+)/)?.[1];
   const bar = "─".repeat(72);
-  const txLines = [
-    deposit ? `     source deposit:      ${deposit}` : "",
-    payout ? `     destination payout:  ${payout}` : "",
-    !deposit && !payout && settlementTx ? `     settlement tx:       ${settlementTx}` : "",
-    !deposit && !payout && !settlementTx ? `     transactions:        (see merchant log above)` : "",
-  ]
-    .filter(Boolean)
-    .join("\n");
   process.stdout.write(
     `\n${bar}\n` +
       `  ✅ ${protocol} — settled\n` +
+      (paymentId ? `     payment id:          ${paymentId}\n` : "") +
       `     corridor:            ${corridorLabel(dir)}\n` +
       attemptSummary(clientLog) +
       `     amount:              ${formatAmount(amount)} ${assetName(dir.destAsset)} to ${dest}\n` +
-      `${txLines}\n` +
+      `     source deposit:      ${deposit}\n` +
+      (payout ? `     destination payout:  ${payout}\n` : "") +
       `${bar}\n\n`,
   );
 }
@@ -983,11 +1130,13 @@ async function runRealSettlement(dir: Direction, port: number): Promise<void> {
 
     const paid = result.exitCode === 0 && /Status: 200/.test(result.output) && /Report delivered/.test(result.output);
     if (paid) {
-      // Real settlement confirmed — make sure it wasn't the stub.
+      // Real settlement confirmed — make sure it wasn't the stub. The merchant logs the sale
+      // once its deposit lookup ends, which can be after the payer has exited.
+      await waitForOutput(output, /source deposit/);
       const merchantLog = output();
       assert.doesNotMatch(merchantLog, /stub/i, `real e2e must not settle via the stub:\n${merchantLog}`);
-      assert.match(merchantLog, /→ 200: settled\b/, `expected a settled 200 in the merchant log:\n${merchantLog}`);
-      assert.match(merchantLog, /(source deposit|destination payout|settlement tx):\s+\S*0x[0-9a-fA-F]{64}/, `expected a real settlement tx in the merchant log:\n${merchantLog}`);
+      assert.match(merchantLog, /→ 200: settled — payment 0x[0-9a-f]/i, `expected a real payment in the merchant log:\n${merchantLog}`);
+      assert.match(merchantLog, /destination payout:\s+\S*0x[0-9a-fA-F]{64}/, `expected a real payout tx in the merchant log:\n${merchantLog}`);
       printSettlementReport("x402", dir, merchantLog, result.output);
       return;
     }

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: MIT
  */
 
-import { logArrival, settledAfter } from "./display.js";
+import { detail, logArrival, settledAfter } from "./display.js";
 
 // Re-attempting a purchase until it reaches a terminal outcome.
 //
@@ -46,7 +46,9 @@ interface SettleResponse {
   success?: boolean;
   errorReason?: string;
   errorMessage?: string;
+  /** On success, the destination payout's hash; `network` is its chain. */
   transaction?: string;
+  network?: string;
   extensions?: { atum?: { paymentId?: string; state?: string; statusUrl?: string } };
   fulfillmentConfirmation?: {
     stub?: boolean;
@@ -160,9 +162,14 @@ export async function payPurchase(
           sourceHash: confirm.source_tx_hash,
           stub: Boolean(confirm.stub),
         });
+      } else if (settle.transaction) {
+        logArrival({ destNetwork: settle.network, destHash: settle.transaction });
       } else {
-        console.log("   Destination  settlement details unavailable (no fulfillment confirmation)");
+        console.log("   Destination  settlement details unavailable (no payout named)");
       }
+      // The merchant served on a payout that is on chain but not yet final; it normally becomes
+      // completed, and if a reorganization drops it instead, the deposit is refunded.
+      if (settle.extensions?.atum?.state === "finalizing") detail("payout on chain, not yet final (finalizing)");
       return response;
     }
 
