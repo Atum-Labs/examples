@@ -54,3 +54,4 @@ Demos, under `demos/`: [`bring-your-own-credential`](./demos/bring-your-own-cred
 - TypeScript, strict, ESM (`"type": "module"`); import local files with the `.js` extension.
 - Every `src/**` file carries the [`SOURCE-HEADER.txt`](./SOURCE-HEADER.txt) copyright notice — preserve it; add it to new source files. (Markdown docs don't carry it.)
 - Keep examples self-contained and readable: comments explain *why* (protocol/settlement intent), not *what*.
+- **`display.ts` has one source: [`shared/display.ts`](./shared/display.ts).** Edit it there and run `npm run sync:shared`, which copies it into every app listed in [`scripts/sync-shared.mjs`](./scripts/sync-shared.mjs). Each app keeps its committed copy so it still runs standalone. `scripts/display-parity.test.mjs` fails if a copy drifts, or if an app's `display.ts` isn't listed — add a new app there.
