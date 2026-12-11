@@ -1,0 +1,92 @@
+// The demo wallet's Privy policy: what Privy itself lets the wallet sign or send, on top
+// of the signer's own checks, so a caller that reaches Privy without the purchase flow (the agent with the
+// credential, a bug here) still gets only Permit2 deposits to the Atum escrow and the one approve.
+// The wallet has no owner, so whoever holds the app secret can still detach it: it narrows what the
+// credential can do through Privy, it doesn't replace keeping the secret.
+import { DEPOSIT_TYPED_DATA_TYPES, DEPOSIT_PRIMARY_TYPE, DEPOSIT_PINS, PERMIT2 } from '../../atum/deposit-check.mjs';
+const APPROVE_ABI = [
+  {
+    type: 'function',
+    name: 'approve',
+    stateMutability: 'nonpayable',
+    inputs: [
+      { name: 'spender', type: 'address' },
+      { name: 'amount', type: 'uint256' },
+    ],
+    outputs: [{ name: '', type: 'bool' }],
+  },
+];
+
+const hex = (n) => `0x${n.toString(16)}`;
+
+/**
+ * The policy body for POST /v1/policies: allow only a Permit2 deposit of `token` from `network` to the
+ * pinned escrow, reserver and releaser, of at most `maxDeposit`, and the USDC approve of Permit2 for at
+ * most `maxApprove`. Privy denies whatever no rule allows.
+ */
+export function demoWalletPolicy({ network, token, maxDeposit, maxApprove }) {
+  const chainId = network.split(':')[1];
+  const pins = DEPOSIT_PINS[network];
+  const typedData = { types: DEPOSIT_TYPED_DATA_TYPES, primary_type: DEPOSIT_PRIMARY_TYPE };
+  const message = (field, operator, value) => ({ field_source: 'ethereum_typed_data_message', typed_data: typedData, field, operator, value });
+  const calldata = (field, operator, value) => ({ field_source: 'ethereum_calldata', abi: APPROVE_ABI, field, operator, value });
+  return {
+    version: '1.0',
+    name: 'Atum demo wallet: Permit2 deposits and the approve',
+    chain_type: 'ethereum',
+    rules: [
+      {
+        name: 'Permit2 deposit to the Atum escrow',
+        method: 'eth_signTypedData_v4',
+        action: 'ALLOW',
+        conditions: [
+          { field_source: 'ethereum_typed_data_domain', field: 'chainId', operator: 'eq', value: chainId },
+          { field_source: 'ethereum_typed_data_domain', field: 'verifyingContract', operator: 'eq', value: PERMIT2 },
+          message('spender', 'eq', pins.escrow),
+          message('permitted.token', 'eq', token),
+          message('permitted.amount', 'lte', hex(maxDeposit)),
+          message('witness.reserver', 'eq', pins.reserver),
+          message('witness.releaser', 'eq', pins.releaser),
+        ],
+      },
+      {
+        name: 'USDC approve of Permit2',
+        method: 'eth_sendTransaction',
+        action: 'ALLOW',
+        conditions: [
+          { field_source: 'ethereum_transaction', field: 'to', operator: 'eq', value: token },
+          { field_source: 'ethereum_transaction', field: 'chain_id', operator: 'eq', value: chainId },
+          calldata('approve.spender', 'eq', PERMIT2),
+          calldata('approve.amount', 'lte', hex(maxApprove)),
+        ],
+      },
+    ],
+  };
+}
+
+// A rule as Privy stores it, minus its id, with object keys sorted and hex strings in lower case: Privy
+// echoes the rules as sent, but whether it keeps key order or address case is not documented. Array
+// order stays, since the order of a type's fields is part of what Privy matches.
+function canonical(v) {
+  if (Array.isArray(v)) return v.map(canonical);
+  if (v && typeof v === 'object') return Object.fromEntries(Object.keys(v).sort().map((k) => [k, canonical(v[k])]));
+  return typeof v === 'string' && /^0x[0-9a-fA-F]+$/.test(v) ? v.toLowerCase() : v;
+}
+function ruleKey({ id: _, ...rule }) {
+  return JSON.stringify(canonical(rule));
+}
+
+/** What is wrong with `policy` (as GET /v1/policies/<id> answers it) against `expected` (demoWalletPolicy). */
+export function policyProblems(policy, expected) {
+  const fix = 'run wallet-admin policy';
+  const problems = [];
+  const stored = new Map(policy.rules.map((r) => [r.name, r]));
+  for (const rule of expected.rules) {
+    const got = stored.get(rule.name);
+    if (!got) problems.push(`the Privy wallet's policy ${policy.id} has no rule "${rule.name}"; ${fix}`);
+    else if (ruleKey(got) !== ruleKey(rule)) problems.push(`the Privy wallet's policy ${policy.id} is not the demo wallet's: its rule "${rule.name}" differs; ${fix}`);
+  }
+  const names = new Set(expected.rules.map((r) => r.name));
+  for (const rule of policy.rules) if (!names.has(rule.name)) problems.push(`the Privy wallet's policy ${policy.id} has a rule "${rule.name}" the demo wallet's does not; ${fix}`);
+  return problems;
+}

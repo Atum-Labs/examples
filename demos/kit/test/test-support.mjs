@@ -10,6 +10,7 @@ import path from 'node:path';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { x402Binding, x402Merchant, decode402 } from '../merchants/x402-standard-scheme/x402-merchant.mjs';
+import { privyWalletAdmin } from '../wallets/privy/privy-wallet-admin.mjs';
 
 /** The mainnet fulfillment proxy that can authorize (the demo names it through FULFILLMENT_PROXY). */
 export const FULFILLMENT_PROXY_0X1FAF = '0x1FaF7640110Fb09BaD288dBEf5B4f676b0eC1932';
@@ -31,6 +32,21 @@ export const TEST_SOURCE_ASSET = `${TEST_SOURCE.network}/erc20:${TEST_SOURCE.tok
 export const TEST_DESTINATION = Object.freeze({ network: 'eip155:8453', token: BASE_USDC, decimals: 6, label: 'USDC on Base', chainName: 'Base' });
 export const TEST_MAX_AMOUNT = 100000n;
 export const testBinding = x402Binding({ destination: TEST_DESTINATION, maxAmount: TEST_MAX_AMOUNT });
+
+/** The wallet admin for the test stack's Privy wallet, with the demo's limits unless `over` changes them. */
+export function testWalletAdmin(over = {}) {
+  return privyWalletAdmin({
+    ...TEST_SOURCE,
+    maxDeposit: testBinding.maxSourceAmount,
+    typicalDeposit: 5050n,
+    paymentsNeeded: 2n,
+    maxBalance: 5_000_000n,
+    maxGas: 1_000_000_000_000_000n,
+    maxApprove: 2_000_000n,
+    defaultRunsDir: path.join(tmpdir(), 'kit-test-runs'),
+    ...over,
+  });
+}
 
 /**
  * The purchase flow's cfg for the test stack, from settings in the environment's shape (GATEWAY_URL,
