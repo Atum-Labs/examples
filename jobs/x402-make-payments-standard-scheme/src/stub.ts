@@ -1,0 +1,240 @@
+/*
+ * Copyright (c) 2026 Atum Labs, Inc.
+ * SPDX-License-Identifier: MIT
+ */
+
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { Wallet, TypedDataEncoder, getAddress, hexlify, randomBytes, verifyTypedData } from "ethers";
+import { verifyPaymentRequestJSON } from "@atumlabs/payment-gateway-client/signing";
+import type { AcceptEntry } from "./entry.js";
+import type { MerchantChain } from "./chain.js";
+
+// A stub run's whole world on one loopback server, so `npm run pay` shows the full flow
+// with no gateway, merchant, chain, funds or keys:
+//
+//   /paid         a standard x402 merchant: answers 402 with one `exact` offer, and serves
+//                 the resource once a payment's transfer checks out. It knows nothing of Atum.
+//   /v1/...       the Atum gateway: chain defaults, payment submit, and payment status. The
+//                 status carries a transfer authorization signed by a throwaway operator key.
+//
+// It checks what can be checked offline (the payer's signed request, the transfer's
+// signature, recipient and amount) and nothing that needs a chain. Contract addresses are
+// placeholders.
+
+export const STUB_NETWORK = "eip155:84532";
+export const STUB_ASSET = "0x036CbD53842c5426634e7929541eC2318f3dCF7e";
+const STUB_TOKEN = { name: "USDC", version: "2" };
+const STUB_MERCHANT = "0x000000000000000000000000000000000000bEEF";
+const STUB_PAYMENT_ID = `0x${"5a".repeat(32)}`;
+
+const STUB_DEFAULTS = {
+  escrow_contract: "0x0000000000000000000000000000000000000001",
+  quote_selector: "0x0000000000000000000000000000000000000004",
+  fulfillment_proxy: "0x0000000000000000000000000000000000000003",
+  fulfillment_verifier: { account: "0x0000000000000000000000000000000000000005", endpoint: "http://127.0.0.1/veri-fill" },
+  deposit_request_hash_versions: [1],
+};
+
+const TRANSFER_TYPES = {
+  TransferWithAuthorization: [
+    { name: "from", type: "address" },
+    { name: "to", type: "address" },
+    { name: "value", type: "uint256" },
+    { name: "validAfter", type: "uint256" },
+    { name: "validBefore", type: "uint256" },
+    { name: "nonce", type: "bytes32" },
+  ],
+};
+
+/** The merchant's one offer, as a stock x402 merchant on Base Sepolia writes it. */
+export const STUB_OFFER: AcceptEntry = {
+  scheme: "exact",
+  network: STUB_NETWORK,
+  asset: STUB_ASSET,
+  amount: "10000",
+  payTo: STUB_MERCHANT,
+  maxTimeoutSeconds: 600,
+  extra: { ...STUB_TOKEN },
+};
+
+export interface StubOptions {
+  /** The merchant's offer. Default: STUB_OFFER. */
+  offer?: AcceptEntry;
+  /** Status checks that report `pending` before the authorization appears. Default: 1. */
+  pendingChecks?: number;
+  /** Never authorize: the payment ends `refund_available`, as when no operator can deliver. */
+  neverAuthorize?: boolean;
+}
+
+export interface Stub {
+  url: string;
+  merchantUrl: string;
+  chain: MerchantChain;
+  /** The request_id of each submitted payment, in order. */
+  submitted: () => string[];
+  /** How many payments the merchant accepted. */
+  merchantPaid: () => number;
+  close: () => Promise<void>;
+}
+
+function readBody(req: IncomingMessage): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", reject);
+  });
+}
+
+const encode = (value: unknown) => Buffer.from(JSON.stringify(value), "utf8").toString("base64");
+const decode = (value: string) => JSON.parse(Buffer.from(value, "base64").toString("utf8"));
+
+export async function startStub(options: StubOptions = {}): Promise<Stub> {
+  const offer = options.offer ?? STUB_OFFER;
+  const pendingChecks = options.pendingChecks ?? 1;
+  const operator = Wallet.createRandom();
+  const usedNonces = new Set<string>();
+  const submitted: string[] = [];
+  const payments = new Map<string, { requestId: string; checks: number; deadline: number; to: string; value: string; paid: boolean }>();
+  let merchantPaid = 0;
+  let baseUrl = "";
+
+  async function transferAuthorization(payment: { deadline: number; to: string; value: string }) {
+    const domain = { ...STUB_TOKEN, chainId: Number(STUB_NETWORK.split(":")[1]), verifyingContract: getAddress(STUB_ASSET) };
+    const message = {
+      from: operator.address,
+      to: getAddress(payment.to),
+      value: payment.value,
+      validAfter: "0",
+      validBefore: String(payment.deadline),
+      nonce: hexlify(randomBytes(32)),
+    };
+    return {
+      version: "1.0",
+      scheme: "EIP-3009",
+      authorization: {
+        message: TypedDataEncoder.hash(domain, TRANSFER_TYPES, message),
+        message_prehash: JSON.stringify({ domain, types: TRANSFER_TYPES, primaryType: "TransferWithAuthorization", message }),
+        signature: await operator.signTypedData(domain, TRANSFER_TYPES, message),
+      },
+      fulfillment_quote_json: "{}",
+      evidence: { transaction_id: `0x${"ab".repeat(32)}`, log_index: 0 },
+    };
+  }
+
+  async function merchant(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const paymentRequired = {
+      x402Version: 2,
+      resource: { url: `${baseUrl}/paid`, description: "Example premium resource", mimeType: "application/json" },
+      accepts: [offer],
+    };
+    const header = req.headers["payment-signature"];
+    if (typeof header !== "string") {
+      res.writeHead(402, { "content-type": "application/json", "PAYMENT-REQUIRED": encode(paymentRequired) });
+      res.end(JSON.stringify({}));
+      return;
+    }
+    const refuse = (reason: string) => {
+      res.writeHead(402, { "content-type": "application/json", "PAYMENT-REQUIRED": encode({ ...paymentRequired, error: reason }) });
+      res.end(JSON.stringify({ error: reason }));
+    };
+    const payment = decode(header) as { accepted: AcceptEntry; payload: { signature: string; authorization: Record<string, string> } };
+    if (JSON.stringify(payment.accepted) !== JSON.stringify(offer)) return refuse("accepted does not match the offer");
+    const { authorization, signature } = payment.payload;
+    const domain = { name: String(offer.extra?.name), version: String(offer.extra?.version), chainId: Number(offer.network.split(":")[1]), verifyingContract: offer.asset };
+    if (getAddress(verifyTypedData(domain, TRANSFER_TYPES, authorization, signature)) !== getAddress(authorization.from)) {
+      return refuse("invalid_exact_evm_payload_signature");
+    }
+    if (getAddress(authorization.to) !== getAddress(offer.payTo)) return refuse("invalid_exact_evm_payload_recipient_mismatch");
+    if (authorization.value !== offer.amount) return refuse("invalid_exact_evm_payload_authorization_value");
+    if (usedNonces.has(authorization.nonce)) return refuse("invalid_exact_evm_payload_authorization_nonce_used");
+    usedNonces.add(authorization.nonce);
+    merchantPaid += 1;
+    for (const p of payments.values()) if (getAddress(p.to) === getAddress(authorization.to)) p.paid = true;
+    res.writeHead(200, {
+      "content-type": "application/json",
+      "PAYMENT-RESPONSE": encode({ success: true, transaction: `0x${"22".repeat(32)}`, network: offer.network, payer: authorization.from }),
+    });
+    res.end(JSON.stringify({ status: "fulfilled", message: "Payment received. Report delivered.", report: { id: "rpt_acme_q3_2026", pages: 14 } }));
+  }
+
+  async function gateway(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+    const send = (status: number, body: unknown) => {
+      res.writeHead(status, { "content-type": "application/json" });
+      res.end(JSON.stringify(body));
+    };
+    if (req.method === "GET" && url.pathname === "/v1/defaults") {
+      return send(200, { chain_id: url.searchParams.get("chain_id"), ...STUB_DEFAULTS });
+    }
+    if (req.method === "POST" && url.pathname === "/v1/payments") {
+      const raw = await readBody(req);
+      try {
+        verifyPaymentRequestJSON(raw);
+      } catch (err) {
+        return send(400, { code: "INVALID_SIGNATURE", message: (err as Error).message });
+      }
+      const body = JSON.parse(raw) as { request_id: string; fulfillment_deadline: string; fulfillment_amount: string; destination: { account: string }[] };
+      submitted.push(body.request_id);
+      const existing = [...payments.entries()].find(([, p]) => p.requestId === body.request_id);
+      if (existing) return send(200, { payment_id: existing[0], status: "pending", idempotent_replay: true });
+      payments.set(STUB_PAYMENT_ID, {
+        requestId: body.request_id,
+        checks: 0,
+        deadline: Math.floor(Date.parse(body.fulfillment_deadline) / 1000),
+        to: body.destination[0].account,
+        value: body.fulfillment_amount,
+        paid: false,
+      });
+      return send(200, { payment_id: STUB_PAYMENT_ID, status: "pending", idempotent_replay: false });
+    }
+    const status = url.pathname.match(/^\/v1\/payments\/([^/]+)\/status$/);
+    if (req.method === "GET" && status) {
+      const id = decodeURIComponent(status[1]);
+      const payment = payments.get(id);
+      if (!payment) return send(404, { code: "NOT_FOUND", message: `no payment ${id}` });
+      payment.checks += 1;
+      const deposit = { transaction_hash: `0x${"11".repeat(32)}`, chain_id: "eip155:421614" };
+      if (payment.checks <= pendingChecks) return send(200, { payment_id: id, status: "pending", transactions: { deposit } });
+      if (options.neverAuthorize) return send(200, { payment_id: id, status: "refund_available", transactions: { deposit } });
+      return send(200, {
+        payment_id: id,
+        status: payment.paid ? "completed" : "pending",
+        transactions: { deposit },
+        fulfillment_authorization: await transferAuthorization(payment),
+      });
+    }
+    send(404, { code: "NOT_FOUND", message: `stub serves no ${req.method} ${url.pathname}` });
+  }
+
+  const server = createServer((req, res) => {
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    (url.pathname === "/paid" ? merchant(req, res) : gateway(req, res, url)).catch((err: unknown) => {
+      res.writeHead(500, { "content-type": "application/json" });
+      res.end(JSON.stringify({ code: "INTERNAL_ERROR", message: (err as Error).message }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+  // No chain in a stub run: the merchant above does the offline part of the verify itself.
+  const chain: MerchantChain = {
+    tokenDomain: async () => ({ ...STUB_TOKEN }),
+    now: async () => Math.floor(Date.now() / 1000),
+    verify: async () => ({ isValid: true }),
+    authorizationUsed: async (_asset, _from, nonce) => usedNonces.has(nonce),
+  };
+
+  return {
+    url: baseUrl,
+    merchantUrl: `${baseUrl}/paid`,
+    chain,
+    submitted: () => submitted.slice(),
+    merchantPaid: () => merchantPaid,
+    close: () =>
+      new Promise<void>((resolve, reject) => {
+        server.closeAllConnections();
+        server.close((err) => (err ? reject(err) : resolve()));
+      }),
+  };
+}
