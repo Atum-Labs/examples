@@ -12,7 +12,8 @@ A second stack (a shell skill paying from a raw key file) is built in the tests,
 | --- | --- |
 | `atum/` | The purchase flow (`purchase.mjs`): quote, prepare, sign, submit, wait for the transfer authorization, and resume. `atum-gateway.mjs` talks to the Payment Gateway. `deposit-check.mjs` holds the checks a wallet runs on a deposit before it signs. |
 | `merchants/x402-standard-scheme/` | The merchant adapter for x402 merchants on the standard scheme (`exact`), built on the job [`x402-make-payments-standard-scheme`](../../jobs/x402-make-payments-standard-scheme). |
-| `wallets/privy/` | A Privy server wallet's signer. |
+| `wallets/privy/` | A Privy server wallet: the signer, the Privy policy that limits it, and the wallet admin's commands. |
+| `wallets/wallet-state.mjs` | What every wallet admin reads and reports: the token balance, the Permit2 allowance, gas, contract code, and refunds waiting. |
 | `wallets/raw-key/` | A raw private key in a file, kept outside the app folder. |
 | `runs/` | Run records, locks and heartbeats (`run-record.mjs`), and the rules that read a record into the agent's next step (`run-rules.mjs`). |
 | `agent/` | The one command an agent skill runs (`skill-command.mjs`): `balance`, `preview`, `buy`, `resume` and `status`, each ending on one `next:` line. |
