@@ -66,7 +66,7 @@ function shown(value) {
   return text.length > 200 ? `${text.slice(0, 200)}...` : text;
 }
 
-/** The witness of a refund signature's message_prehash (go-ethereum TypedData JSON, as veri-fill writes it). */
+/** The witness of a refund signature's message_prehash (go-ethereum TypedData JSON, as Atum's fulfillment verifier writes it). */
 export function parseRefundPrehash(prehash) {
   const typed = JSON.parse(prehash);
   if (typed.primaryType !== 'RefundWitness') {
@@ -347,7 +347,7 @@ async function refund(cfg, { print, pollMs }) {
     print(`nothing sent: the refund is not for this payment of the demo wallet on ${cfg.chainName}`);
     return 2;
   }
-  const escalate = `escalate to platform on-call with the payment id, this output and ${saved} (no runbook covers it)`;
+  const escalate = `contact Atum support with the payment id, this output and ${saved}`;
   const badSignature = signatureProblem(parsed.digest, signed.signature, parsed.witness.releaser);
   if (badSignature) {
     print(`problem: ${badSignature}`);
@@ -380,7 +380,7 @@ async function refund(cfg, { print, pollMs }) {
       print(`payment ${cfg.paymentId} is already refunded in ${link(refundTx)}: nothing sent`);
       return 0;
     }
-    print('the escrow no longer holds the deposit and no refund of it was found (released?): nothing sent, check with platform on-call');
+    print('the escrow no longer holds the deposit and no refund of it was found (released?): nothing sent, contact Atum support with the payment id');
     return 1;
   }
   if (revert?.name === 'EnforcedPause') {
@@ -516,7 +516,7 @@ async function submit({ cfg, rpc, print, submitter, call, pollMs }) {
     .map((log) => ESCROW_ABI.parseLog(log))
     .find((event) => event?.name === 'Refunded' && sameHex(event.args.depositId, cfg.paymentId));
   if (!refunded) {
-    print(`the refund is mined in ${link(hash)} but carries no Refunded event of the escrow: re-run without --send to check, and escalate to platform on-call if it still shows refund_available`);
+    print(`the refund is mined in ${link(hash)} but carries no Refunded event of the escrow: re-run without --send to check, and contact Atum support with the payment id if it still shows refund_available`);
     return 1;
   }
   print(`payment ${cfg.paymentId} refunded in ${link(hash)}: Refunded ${refunded.args.amount} of ${refunded.args.token} to ${refunded.args.depositor}`);

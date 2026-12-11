@@ -24,11 +24,13 @@ export const BAR = "─".repeat(58);
 
 const CHAIN_NAMES: Record<string, string> = {
   "eip155:84532": "Base Sepolia",
+  "eip155:421614": "Arbitrum Sepolia",
   "eip155:42431": "Tempo (Moderato)",
 };
 
 const ASSET_NAMES: Record<string, string> = {
   "0x036cbd53842c5426634e7929541ec2318f3dcf7e": "USDC",
+  "0x75faf114eafb1bdbe2f0316df893fd58ce46aa4d": "USDC",
   "0x20c0000000000000000000000000000000000000": "pathUSD",
 };
 
@@ -84,6 +86,7 @@ export function detail(message: string): void {
 
 const TX_EXPLORERS: Record<string, string> = {
   "eip155:84532": "https://sepolia.basescan.org/tx/",
+  "eip155:421614": "https://sepolia.arbiscan.io/tx/",
   "eip155:42431": "https://explore.testnet.tempo.xyz/tx/",
 };
 

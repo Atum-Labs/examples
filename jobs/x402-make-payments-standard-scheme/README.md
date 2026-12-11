@@ -6,7 +6,7 @@ An example x402 client that uses Atum to pay an [x402](https://x402.org) merchan
 
 ## Standard scheme or Atum's scheme
 
-[`x402-make-payments-atum-scheme`](../x402-make-payments-atum-scheme) pays a merchant that accepts Atum's x402 scheme (`atum-escrow`), such as [`x402-accept-payments`](../x402-accept-payments). This client pays a merchant on the standard scheme. The merchant's 402, its facilitator, and its verify are all stock x402.
+[`x402-make-payments`](../x402-make-payments) pays a merchant that accepts Atum's x402 scheme (`atum-escrow`), such as [`x402-accept-payments`](../x402-accept-payments). This client pays a merchant on the standard scheme. The merchant's 402, its facilitator, and its verify are all stock x402.
 
 ## How it works
 

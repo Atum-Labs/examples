@@ -12,8 +12,6 @@ The parts every demo stack shares. A demo picks an agent, a wallet and a merchan
 | --- | --- |
 | `atum/` | The purchase flow (`purchase.mjs`): quote, prepare, sign, submit, wait for the transfer authorization, and resume. `atum-gateway.mjs` talks to the Payment Gateway. `deposit-check.mjs` holds the checks a wallet runs on a deposit before it signs. |
 | `merchants/x402-standard-scheme/` | The merchant adapter for x402 merchants on the standard scheme (`exact`), built on the job [`x402-make-payments-standard-scheme`](../../jobs/x402-make-payments-standard-scheme). |
-| `merchants/x402-atum-scheme/` | Pays x402 merchants on Atum's scheme (`atum-escrow`) with any signer that has `getAddress` and `signTypedData`. It runs the job [`x402-make-payments-atum-scheme`](../../jobs/x402-make-payments-atum-scheme)'s own client and re-attempt loop, from that job's installed packages. |
-| `merchants/mpp-atum-method/` | Pays MPP merchants on Atum's method (`atum-escrow`) with any `SenderSigner` (`{ network?, sign(signedMessage) }`), the interface every kit wallet adapter's signer has. It runs the job [`mpp-make-payments`](../../jobs/mpp-make-payments)'s own purchase attempt and re-attempt loop, from that job's installed packages. |
 | `wallets/privy/` | A Privy server wallet: the signer, the Privy policy that limits it, and the wallet admin's commands. |
 | `wallets/coinbase/` | A Coinbase CDP server account: the signer, the CDP policy that limits it, and the wallet admin's commands. Each request is signed fresh with the API key and wallet secret, so it runs from a shell or a shell agent, not from an agent whose credentials are fixed headers, such as Muse. |
 | `wallets/raw-key/` | A raw private key in a file, kept outside the app folder. |

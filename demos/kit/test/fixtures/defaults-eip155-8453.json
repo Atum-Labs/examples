@@ -8,7 +8,7 @@
     "fulfillment_proxy": "0xA8F40Ed7437BCB6bF264832369e8364b80B06c83",
     "fulfillment_verifier": {
         "account": "0x27050EE47befC43F4dF7807a7AA8073039e5fa89",
-        "endpoint": "https://veri-fill-1021149511901.us-central1.run.app"
+        "endpoint": "http://127.0.0.1/verifier"
     },
     "quote_selector": "0xA8062A58adBF640D4eA994da355C124F5866720C",
     "tokens": [

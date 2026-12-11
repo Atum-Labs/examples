@@ -18,6 +18,7 @@ const COPIES = [
   "jobs/x402-make-payments/src/display.ts",
   "jobs/x402-accept-payments/src/display.ts",
   "jobs/pgc-make-payments/src/display.ts",
+  "jobs/x402-make-payments-standard-scheme/src/display.ts",
   "jobs/identity/show-for-each-payment/src/display.ts",
   "jobs/identity/show-for-session/src/display.ts",
   "demos/bring-your-own-credential/src/display.ts",

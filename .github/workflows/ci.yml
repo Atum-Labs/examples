@@ -70,3 +70,13 @@ jobs:
 
       - name: Smoke tests
         run: npm test
+
+      # The Muse demo and its kit import the jobs' TypeScript directly, which
+      # needs Node's built-in type stripping (Node 24.3 or later).
+      - name: Install the Node 24 demos
+        if: matrix.node == '24'
+        run: npm run ci:demos:node24
+
+      - name: Node 24 demo tests
+        if: matrix.node == '24'
+        run: npm run test:demos:node24

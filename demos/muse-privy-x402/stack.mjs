@@ -72,7 +72,7 @@ export const REFUND_SOURCE = Object.freeze({
 
 /**
  * The purchase flow's cfg (kit/atum/purchase.mjs) from settings in the environment's shape: GATEWAY_URL,
- * FULFILLMENT_PROXY (required); optional SOURCE_ASSET, SOURCE_LABEL, BASE_RPC_URLS, PAY_X402_RUNS. `wallet`
+ * FULFILLMENT_PROXY (required, and refused unless it is the pinned one); optional SOURCE_ASSET, SOURCE_LABEL, BASE_RPC_URLS, PAY_X402_RUNS. `wallet`
  * is the wallet adapter that pays.
  */
 export function purchaseConfig(env, { wallet, resumeCommand = 'pay-x402 resume' }) {
@@ -81,9 +81,13 @@ export function purchaseConfig(env, { wallet, resumeCommand = 'pay-x402 resume' 
     return env[name];
   };
   const rpcs = env.BASE_RPC_URLS ? env.BASE_RPC_URLS.split(',') : DESTINATION.defaultRpcs;
+  const proxy = need('FULFILLMENT_PROXY');
+  if (proxy.toLowerCase() !== FULFILLMENT_PROXY.toLowerCase()) {
+    throw new UsageError(`FULFILLMENT_PROXY is ${proxy}, not ${FULFILLMENT_PROXY}: nothing sent`);
+  }
   return {
     gateway: need('GATEWAY_URL'),
-    proxy: need('FULFILLMENT_PROXY'),
+    proxy: FULFILLMENT_PROXY,
     sourceAsset: env.SOURCE_ASSET ?? SOURCE_ASSET,
     sourceLabel: env.SOURCE_LABEL ?? SOURCE.label,
     runsDir: env.PAY_X402_RUNS ?? DEFAULT_RUNS_DIR,

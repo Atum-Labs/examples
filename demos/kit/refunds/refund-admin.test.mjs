@@ -1,5 +1,5 @@
 // Tests for refund-admin: submitting the refund of a refund_available demo payment from a laptop.
-// The fixtures come from veri-fill's own CreateV2RefundMessage (see their _source).
+// The fixtures are Atum refund messages signed with test keys (see their _source).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, mkdtempSync } from 'node:fs';
@@ -52,7 +52,7 @@ test('parseRefundPrehash refuses a message whose primary type is not RefundWitne
   assert.throws(() => parseRefundPrehash(JSON.stringify(typed)), /primary type "ReleaseWitness", not RefundWitness/);
 });
 
-test('parseRefundPrehash builds the escrow domain and the digest veri-fill signed', () => {
+test('parseRefundPrehash builds the escrow domain and the digest the fulfillment verifier signed', () => {
   const { domain, digest } = parseRefundPrehash(available.refund_signature.message_prehash);
 
   // From "chainId": "0xa4b1" and "salt": "", which ethers would refuse as they come.
@@ -313,7 +313,7 @@ test('main says a refunded payment is done, with its refund transaction', async 
   }
 });
 
-test('main saves the refund_available status it read, as the record to escalate with', async () => {
+test('main saves the refund_available status it read, as the record to send Atum support', async () => {
   const s = await stub({ rpc: SIMULATES_OK });
   try {
     const { text } = await run(['--payment', PAYMENT_ID], s.env);
@@ -351,13 +351,13 @@ test('main says when a refund_available status carries no refund signature, and 
   }
 });
 
-test('main refuses a refund signature that is not the witness releaser\'s, and says to escalate', async () => {
+test('main refuses a refund signature that is not the witness releaser\'s, and says to contact Atum support', async () => {
   const s = await stub({ statuses: { [PAYMENT_ID]: variants['other-signer'] }, rpc: ON_ARBITRUM });
   try {
     const { code, text } = await run(['--payment', PAYMENT_ID], s.env);
     assert.equal(code, 1, text);
     assert.match(text, /problem: the refund signature is signed by 0x[0-9a-fA-F]{40}, not the witness's releaser/);
-    assert.match(text, new RegExp(`nothing sent: the refund signature is not valid for this witness; escalate to platform on-call with the payment id, this output and ${s.runsDir}/refund-${PAYMENT_ID}.json`));
+    assert.match(text, new RegExp(`nothing sent: the refund signature is not valid for this witness; contact Atum support with the payment id, this output and ${s.runsDir}/refund-${PAYMENT_ID}.json`));
     assert.deepEqual(methods(s), ['eth_chainId', 'gateway']);
   } finally {
     s.close();
@@ -429,19 +429,19 @@ test('main --send says the payment is already refunded when the escrow no longer
 // Every simulation outcome but success, run with --send and a key: none may send anything.
 const simulationOutcomes = [
   ['DepositNotFound and no Refunded event', { ...reverts(forkReverts.DepositNotFound), eth_getLogs: [] }, 1,
-    /the escrow no longer holds the deposit and no refund of it was found \(released\?\): nothing sent, check with platform on-call/],
+    /the escrow no longer holds the deposit and no refund of it was found \(released\?\): nothing sent, contact Atum support with the payment id/],
   ['InvalidWitnessValues', reverts(forkReverts.InvalidWitnessValues), 1,
-    new RegExp(`the escrow refuses it: InvalidWitnessValues\\(${PAYMENT_ID}, 0x27a2562c[0-9a-f]{56}, 0xd85c0f59[0-9a-f]{56}\\); nothing sent: the signed refund does not match the deposit; escalate to platform on-call`)],
-  ['InvalidSignature', reverts(forkReverts.InvalidSignature), 1, /the escrow refuses it: InvalidSignature\(\); nothing sent: the signed refund does not match the deposit; escalate/],
+    new RegExp(`the escrow refuses it: InvalidWitnessValues\\(${PAYMENT_ID}, 0x27a2562c[0-9a-f]{56}, 0xd85c0f59[0-9a-f]{56}\\); nothing sent: the signed refund does not match the deposit; contact Atum support`)],
+  ['InvalidSignature', reverts(forkReverts.InvalidSignature), 1, /the escrow refuses it: InvalidSignature\(\); nothing sent: the signed refund does not match the deposit; contact Atum support/],
   // Not captured on the fork (pausing needs the owner): OpenZeppelin's Pausable error, encoded here.
   ['EnforcedPause', reverts(escrowAbi.encodeErrorResult('EnforcedPause', [])), 1, /the escrow is paused: nothing sent, re-run later/],
-  ['an unknown error', reverts('0xdeadbeef0000'), 1, /the escrow refuses it: unknown error 0xdeadbeef0000; nothing sent: escalate to platform on-call/],
+  ['an unknown error', reverts('0xdeadbeef0000'), 1, /the escrow refuses it: unknown error 0xdeadbeef0000; nothing sent: contact Atum support/],
   ['Error(string)', reverts(new Interface([]).encodeErrorResult('Error', ['SafeERC20: low-level call failed'])), 1,
-    /the escrow refuses it: Error\("SafeERC20: low-level call failed"\); nothing sent: escalate to platform on-call/],
-  ['a revert without data', reverts(undefined), 1, /the escrow refuses it: a revert without data; nothing sent: escalate to platform on-call/],
+    /the escrow refuses it: Error\("SafeERC20: low-level call failed"\); nothing sent: contact Atum support/],
+  ['a revert without data', reverts(undefined), 1, /the escrow refuses it: a revert without data; nothing sent: contact Atum support/],
   ['an RPC error, not a revert', { eth_call: () => ({ error: { code: -32000, message: 'header not found' } }) }, 1,
     /no answer from the Arbitrum RPC at 127\.0\.0\.1:\d+ \(eth_call: header not found\): nothing sent, re-run/],
-  ['QuoteHashCannotBeEmpty', reverts(forkReverts.QuoteHashCannotBeEmpty), 1, /the escrow refuses it: QuoteHashCannotBeEmpty\(\); nothing sent: the signed refund does not match the deposit; escalate/],
+  ['QuoteHashCannotBeEmpty', reverts(forkReverts.QuoteHashCannotBeEmpty), 1, /the escrow refuses it: QuoteHashCannotBeEmpty\(\); nothing sent: the signed refund does not match the deposit; contact Atum support/],
 ];
 for (const [name, rpc, exit, line] of simulationOutcomes) {
   test(`main --send stops when the simulation gives ${name}, sending nothing`, async () => {
@@ -591,7 +591,7 @@ test('main --send names the reason when the refund is mined but reverted', async
 test('main --send says so when the mined refund carries no Refunded event of the escrow', async () => {
   const { code, text } = await sendRun(sendable({ eth_getTransactionReceipt: ([hash]) => ({ transactionHash: hash, status: '0x1', blockNumber: '0x17d78500', logs: [] }) }));
   assert.equal(code, 1, text);
-  assert.match(text, /the refund is mined in https:\/\/arbiscan.io\/tx\/0x[0-9a-f]{64} but carries no Refunded event of the escrow: re-run without --send to check, and escalate to platform on-call if it still shows refund_available/);
+  assert.match(text, /the refund is mined in https:\/\/arbiscan.io\/tx\/0x[0-9a-f]{64} but carries no Refunded event of the escrow: re-run without --send to check, and contact Atum support with the payment id if it still shows refund_available/);
 });
 
 // A batch refund (Escrow.refundMany) emits RefundedMany with the witnesses, and no Refunded per deposit.
