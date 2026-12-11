@@ -13,7 +13,7 @@ import {
 import { verifyFulfillmentQuote } from "@atumlabs/payment-gateway-client/signing";
 import { assetName, detail, formatAmount, line } from "./display.js";
 import { cheapestFirst, chooseQuote, openedBody, sourceAmountOf } from "./quotes.js";
-import { announceRequest, openGateway, paymentCallError, reportOutcome, run, settings } from "./setup.js";
+import { announceRequest, openGateway, paymentCallError, reportOutcome, run, settings, signedByWallet } from "./setup.js";
 
 // Ask settlers for quotes, see every one, award the cheapest that checks out, then collect the
 // payment exactly as `npm run pay` does. Nothing is signed until a quote is chosen.
@@ -92,9 +92,15 @@ async function main(): Promise<void> {
       requestId,
     });
 
+    // In session mode the wallet signs the quote request, as `npm run pay` signs its payment
+    // request: the gateway ties the session to the quote request through its signer. The award
+    // commits the request's terms, which the proof does not change, so it signs `sent`.
+    const requestBody = gateway.session ? await signedByWallet(sent) : sent;
+    if (gateway.session) line("🔏", `Quote request signed by ${depositor}, the session's wallet`);
+
     let opened;
     try {
-      opened = await client.quoteRequests.createQuoteRequest({ requestBody: sent, wait: true });
+      opened = await client.quoteRequests.createQuoteRequest({ requestBody, wait: true });
     } catch (error) {
       throw paymentCallError(error, "quote request");
     }

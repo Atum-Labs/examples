@@ -61,6 +61,8 @@ export interface StubGateway {
   submitted: () => string[];
   /** The body of each POST /v1/payments, in order: what a real gateway would have been asked to settle. */
   submittedRequests: () => Record<string, unknown>[];
+  /** The body of each POST /v1/payments/quote-requests, in order. */
+  quoteRequestBodies: () => Record<string, unknown>[];
   /** The body of each POST /v1/payments/awards, in order. */
   awards: () => Record<string, unknown>[];
   /** Every call, in order, with the Authorization header it carried, if any. */
@@ -181,6 +183,7 @@ export function startStubGateway(options: StubGatewayOptions = {}): Promise<Stub
   });
   const submitted: string[] = [];
   const submittedRequests: Record<string, unknown>[] = [];
+  const quoteRequestBodies: Record<string, unknown>[] = [];
   const awards: Record<string, unknown>[] = [];
   const calls: StubCall[] = [];
   const payments = new Map<string, { requestId: string; terms: string; statusChecks: number }>();
@@ -257,6 +260,7 @@ export function startStubGateway(options: StubGatewayOptions = {}): Promise<Stub
 
       if (method === "POST" && url.pathname === "/v1/payments/quote-requests") {
         const body = JSON.parse(await readBody(req)) as Record<string, unknown>;
+        quoteRequestBodies.push(body);
         const requestId = String(body.request_id);
         const existing = [...quoteRequests.values()].find((b) => b.requestId === requestId);
         if (existing && economicsOf(existing.body) !== economicsOf(body)) {
@@ -352,6 +356,7 @@ export function startStubGateway(options: StubGatewayOptions = {}): Promise<Stub
         url: `http://127.0.0.1:${port}`,
         submitted: () => submitted.slice(),
         submittedRequests: () => submittedRequests.map((request) => ({ ...request })),
+        quoteRequestBodies: () => quoteRequestBodies.map((body) => ({ ...body })),
         awards: () => awards.map((award) => ({ ...award })),
         calls: () => calls.map((call) => ({ ...call })),
         close: () =>

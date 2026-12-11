@@ -852,7 +852,55 @@ test("an award that settles as failed surfaces as terminal", async () => {
 test("a stub session run sends the token on the quote request, the award and every status check", async () => {
   const result = await runQuote({ ...STUB_ENV, USE_SESSION_TOKEN: "true", STUB_PENDING_ATTEMPTS: "1" });
   assert.equal(result.exitCode, 0, result.output);
+  assert.match(result.output, /Quote request signed by 0x[0-9a-fA-F]{40}, the session's wallet/);
   assert.match(result.output, /(\d+) of \1 gateway calls carried the key-bound session token and a proof/);
+});
+
+// As a session payment does: the gateway ties the session to the quote request through its signer,
+// so a session run opens a quote request signed by the session's wallet. The proof is checked on
+// the body the gateway received.
+test("a session run opens a quote request signed by the session's wallet", async () => {
+  const gateway = await startStubGateway();
+  const auth = await startStubAuth();
+  try {
+    const env = sessionRun(gateway.url, auth.url);
+    const address = new ethers.Wallet(env.PRIVATE_KEY).address;
+    // A run against this stub as a real gateway checks every quote's settler signature, and the
+    // stub's quotes have none, so it awards nothing: what is checked here is what it sent.
+    const result = await runQuote(env);
+    assert.ok(
+      result.output.includes(`Quote request signed by ${address}, the session's wallet`),
+      `expected the signed-request line:\n${result.output}`,
+    );
+    const bodies = gateway.quoteRequestBodies();
+    assert.equal(bodies.length, 1, result.output);
+    const sent = bodies[0] as unknown as SignedDeclaration;
+    assert.ok(sent.proof, "the quote request carries no document proof");
+    assert.equal(sent.proof.verificationMethod, `did:pkh:eip155:84532:${address.toLowerCase()}#blockchainAccountId`);
+    const { signer } = await verifyDeclaration(sent).catch((error: Error) =>
+      assert.fail(`the proof does not verify over the quote request sent: ${error.message}`),
+    );
+    assert.ok(signer.kind === "recovered-secp256k1", `expected a recovered signer, got ${signer.kind}`);
+    assert.equal(signer.address.toLowerCase(), address.toLowerCase(), "the proof recovers another signer than the wallet");
+  } finally {
+    await auth.close();
+    await gateway.close();
+  }
+});
+
+test("without USE_SESSION_TOKEN the quote request carries no document proof", async () => {
+  const gateway = await startStubGateway();
+  try {
+    const { USE_SESSION_TOKEN: _on, AUTH_URL: _auth, CREDENTIAL_FILE: _file, ...plain } = sessionRun(gateway.url, "");
+    const result = await runQuote(plain);
+    assert.doesNotMatch(result.output, /Quote request signed by/);
+    const bodies = gateway.quoteRequestBodies();
+    assert.equal(bodies.length, 1, result.output);
+    assert.equal("proof" in bodies[0], false, "an unsigned run must not attach a proof");
+    assert.equal("@context" in bodies[0], false, "an unsigned run must not attach a JSON-LD context");
+  } finally {
+    await gateway.close();
+  }
 });
 
 test("the quote flow keeps pay's checks: a real run needs PRIVATE_KEY, a custom amount needs a cap", async () => {
