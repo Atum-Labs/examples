@@ -11,7 +11,6 @@ import {
   signDeclaration,
   signerFromEthersWallet,
   type SignedDeclaration,
-  type SignedPaymentRequestEnvelope,
 } from "@atumlabs/payment-gateway-client/signing";
 
 // A payment carries up to three signatures, and only the presentation says who is paying:
@@ -40,11 +39,8 @@ export interface PresentOptions {
   domain: string;
 }
 
-/** A payment request with its document proof and the presentation that travels with it. */
-export type PresentedPayment = SignedDeclaration & { presentation?: SignedPaymentRequestEnvelope };
-
 /** Signs the payment document, then the presentation that names it. */
-export async function presentCredentials(options: PresentOptions): Promise<PresentedPayment> {
+export async function presentCredentials(options: PresentOptions): Promise<SignedDeclaration> {
   const { request, wallet, chainId, credentials, domain } = options;
   const signer = signerFromEthersWallet(wallet);
 

@@ -17,8 +17,9 @@ import {
   signPaymentRequest,
   type PaymentRequest,
 } from "@atumlabs/payment-gateway-client";
+import type { SignedDeclaration } from "@atumlabs/payment-gateway-client/signing";
 import { KNOWN_TO_ATUM, checkCredentials, printChecks } from "./checks.js";
-import { presentCredentials, type PresentedPayment } from "./presentation.js";
+import { presentCredentials } from "./presentation.js";
 import { STUB_ATUM_ISSUER, STUB_UNTRUSTED_ISSUER, issueKnownToAtum } from "./stub-issuer.js";
 import { ENFORCEMENT_STAGES, startStubGateway, type Enforcement, type Verification } from "./stub-gateway.js";
 import { banner, corridorLabel, detail, formatAmount, line, assetName, style, successBanner } from "./display.js";
@@ -211,7 +212,7 @@ async function present(
   request: PaymentRequest,
   credentials: unknown[],
   domain: string,
-): Promise<PresentedPayment> {
+): Promise<SignedDeclaration> {
   const options = { request, wallet, chainId: SOURCE_NETWORK, credentials, domain };
 
   if (TAMPER === "env") {
@@ -247,7 +248,7 @@ async function present(
   return presentCredentials(options);
 }
 
-function describe(body: PresentedPayment): void {
+function describe(body: SignedDeclaration): void {
   const presentation = body.presentation;
   if (!presentation) {
     line("🪪", "No presentation attached");
