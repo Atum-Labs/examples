@@ -241,9 +241,10 @@ const client = new PaymentGatewayClient({ BASE: gatewayUrl, session });
 
 ```
 src/
-├── client.ts        # prepare → sign → submit → collect
+├── client.ts        # prepare → sign → submit
 ├── display.ts       # Shared terminal chrome (banner, corridor, amount)
 ├── purchase.ts      # waitForStatus until the payment is terminal
+├── setup.ts         # settings and checks, gateway client, approval, session, outcome
 ├── stub-auth.ts     # in-process authorization service for stub session runs
 └── stub-gateway.ts  # in-process gateway for stub runs and smoke tests
 ```

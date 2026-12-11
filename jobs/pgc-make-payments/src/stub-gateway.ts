@@ -114,6 +114,10 @@ function terminalBody(replay: boolean, status: StubOutcome) {
   };
 }
 
+function economicsOf(body: Record<string, unknown>): string {
+  return JSON.stringify([body.fulfillment_amount, body.max_source_amount]);
+}
+
 /**
  * Start a loopback gateway the client can prepare, submit, and poll against.
  */
@@ -131,7 +135,7 @@ export function startStubGateway(options: StubGatewayOptions = {}): Promise<Stub
   const submitted: string[] = [];
   const submittedRequests: Record<string, unknown>[] = [];
   const calls: StubCall[] = [];
-  const payments = new Map<string, { requestId: string; statusChecks: number }>();
+  const payments = new Map<string, { requestId: string; body: Record<string, unknown>; statusChecks: number }>();
 
   const server: Server = createServer((req, res) => {
     void (async () => {
@@ -151,12 +155,20 @@ export function startStubGateway(options: StubGatewayOptions = {}): Promise<Stub
 
       if (method === "POST" && url.pathname === "/v1/payments") {
         const raw = await readBody(req);
-        const body = raw === "" ? {} : (JSON.parse(raw) as { request_id?: string });
+        const body = raw === "" ? {} : (JSON.parse(raw) as Record<string, unknown> & { request_id?: string });
         const requestId = body.request_id ?? "(unnamed)";
         submitted.push(requestId);
         submittedRequests.push(body);
 
         const existing = [...payments.values()].find((p) => p.requestId === requestId);
+        // As the gateway does: a request id names one payment's economics for good.
+        if (existing && economicsOf(existing.body) !== economicsOf(body)) {
+          send(res, 409, {
+            code: "IDEMPOTENCY_TERMS_MISMATCH",
+            message: `request_id ${requestId} was first used with different terms`,
+          });
+          return;
+        }
         if (existing) {
           send(
             res,
@@ -170,7 +182,7 @@ export function startStubGateway(options: StubGatewayOptions = {}): Promise<Stub
           return;
         }
 
-        payments.set(STUB_PAYMENT_ID, { requestId, statusChecks: 0 });
+        payments.set(STUB_PAYMENT_ID, { requestId, body, statusChecks: 0 });
         send(
           res,
           200,

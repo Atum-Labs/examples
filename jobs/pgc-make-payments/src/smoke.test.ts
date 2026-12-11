@@ -6,6 +6,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { createHash, createPublicKey, randomBytes, verify, type JsonWebKey } from "node:crypto";
@@ -84,6 +86,48 @@ test("stub flow: prepare -> sign -> submit -> completed", async () => {
     /Request pmt_[0-9a-f]{20}/,
     `expected a generated request id:\n${result.output}`,
   );
+});
+
+// The exact lines a stub run prints. Integrators and the e2e log checks read this output, so a
+// change to it has to be a decision, not a side effect of a refactor.
+test("pay's stub output is unchanged", async () => {
+  const PAYER_KEY = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
+  const plain = await runClient({ ...STUB_ENV, PRIVATE_KEY: PAYER_KEY, REQUEST_ID: "pmt_golden" });
+  assert.equal(plain.exitCode, 0, plain.output);
+  assert.deepEqual(plain.output.split("\n"), [
+    "",
+    "⚡  ATUM · Payment Gateway client · stub  ·  no funds",
+    "🎯  Request pmt_golden",
+    "🛣️  0.05 pathUSD  ·  Base Sepolia USDC → Tempo (Moderato) pathUSD",
+    "📡  Requesting payment via stub gateway",
+    "  ✅  Payment settled. — payment pay_stub_0000000000000000",
+    "   Destination  Tempo (Moderato) pathUSD — arrived (stub)",
+    "Status: completed",
+    "",
+  ]);
+
+  const session = await runClient({
+    ...STUB_ENV,
+    PRIVATE_KEY: PAYER_KEY,
+    REQUEST_ID: "pmt_golden",
+    USE_SESSION_TOKEN: "true",
+    STUB_PENDING_ATTEMPTS: "1",
+  });
+  assert.equal(session.exitCode, 0, session.output);
+  assert.deepEqual(session.output.split("\n"), [
+    "",
+    "⚡  ATUM · Payment Gateway client · stub  ·  no funds",
+    "🎫  Session token for 0x70997970C51812dc3A010C7d01b50e0d17dc79C8, sent on every gateway call",
+    "🎯  Request pmt_golden",
+    "🛣️  0.05 pathUSD  ·  Base Sepolia USDC → Tempo (Moderato) pathUSD",
+    "📡  Requesting payment via stub gateway",
+    "  ⏳  still settling — waiting",
+    "  ✅  Payment settled. — payment pay_stub_0000000000000000",
+    "   Destination  Tempo (Moderato) pathUSD — arrived (stub)",
+    "Status: completed",
+    "    5 of 5 gateway calls carried the key-bound session token and a proof",
+    "",
+  ]);
 });
 
 test("a still-settling payment is collected by waiting on the same request id", async () => {
@@ -392,6 +436,62 @@ test("an explicit MAX_SOURCE_AMOUNT is submitted to the gateway verbatim as the 
     assert.equal(requests[0].max_source_amount, "61000");
   } finally {
     await stub.close();
+  }
+});
+
+// A request id names one payment for good: re-running it with other amounts is a different
+// payment, and the gateway refuses it. The run must say so rather than print the raw refusal.
+test("re-using a request id for different amounts is refused, naming why", async () => {
+  const stub = await startStubGateway();
+  try {
+    const shared = {
+      USE_STUB_GATEWAY: "false", // so the client points at OUR shared stub instead of spinning its own
+      GATEWAY_URL: stub.url,
+      RPC_URL: "",
+      DEST_ADDRESS: "0x0000000000000000000000000000000000000001",
+      PRIVATE_KEY: randomPrivateKey(),
+      REQUEST_ID: `pmt_terms_${randomBytes(6).toString("hex")}`,
+      FULFILLMENT_AMOUNT: "60000",
+    };
+    const first = await runClient({ ...shared, MAX_SOURCE_AMOUNT: "60012" });
+    assert.equal(first.exitCode, 0, first.output);
+
+    const second = await runClient({ ...shared, MAX_SOURCE_AMOUNT: "61000" });
+    assert.equal(second.exitCode, 1, second.output);
+    assert.match(second.output, /already identifies a payment with different economics/);
+    assert.doesNotMatch(second.output, /Status: completed/);
+  } finally {
+    await stub.close();
+  }
+});
+
+// Approving on another chain than the corridor's would let the deposit revert at settlement.
+test("an RPC_URL on another chain is refused before anything is approved or requested", async () => {
+  const rpcCalls: string[] = [];
+  const rpc = createServer((req, res) => {
+    let raw = "";
+    req.on("data", (chunk: Buffer) => (raw += chunk.toString()));
+    req.on("end", () => {
+      const body = JSON.parse(raw) as { id: number; method: string } | { id: number; method: string }[];
+      const answer = (call: { id: number; method: string }) => {
+        rpcCalls.push(call.method);
+        return { jsonrpc: "2.0", id: call.id, result: "0x1" }; // Ethereum mainnet, not Base Sepolia
+      };
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify(Array.isArray(body) ? body.map(answer) : answer(body)));
+    });
+  });
+  await new Promise<void>((resolve) => rpc.listen(0, "127.0.0.1", resolve));
+  try {
+    const { port } = rpc.address() as AddressInfo;
+    const result = await runClient({ ...STUB_ENV, PRIVATE_KEY: randomPrivateKey(), RPC_URL: `http://127.0.0.1:${port}` });
+    assert.equal(result.exitCode, 1, result.output);
+    assert.match(result.output, /RPC_URL is chain 1, but this payment settles on eip155:84532/);
+    assert.doesNotMatch(result.output, /Requesting payment/);
+    assert.deepEqual([...new Set(rpcCalls)], ["eth_chainId"], "nothing but the chain id is read, nothing sent");
+  } finally {
+    rpc.closeAllConnections();
+    await new Promise<void>((resolve) => rpc.close(() => resolve()));
   }
 });
 
