@@ -8,7 +8,7 @@ One granular job per app: a payer or a merchant for one protocol, or one way of 
 | [`x402-make-payments`](x402-make-payments) | Pay an x402 merchant |
 | [`mpp-accept-payments`](mpp-accept-payments) | Accept a payment over MPP (merchant, port 4030) |
 | [`mpp-make-payments`](mpp-make-payments) | Pay an MPP merchant |
-| [`pgc-make-payments`](pgc-make-payments) | Pay through the Payment Gateway client directly, with no merchant |
+| [`pgc-make-payments`](pgc-make-payments) | Pay through the Payment Gateway client directly, with no merchant, or choose a settler's quote first |
 | [`identity/show-for-session`](identity/show-for-session) | Show your credential once, and be recognized on every gateway call for a while |
 | [`identity/show-for-each-payment`](identity/show-for-each-payment) | Show your credential on a single payment |
 
@@ -55,7 +55,7 @@ cd jobs/x402-make-payments
 GATEWAY_URL=http://localhost:4020 npm run pay
 ```
 
-You should see a generated payer address, then `Status: 200` and `Report delivered`. MPP is the same pair on port **4030**: `mpp-accept-payments` + `mpp-make-payments`, with `GATEWAY_URL=http://localhost:4030` on the payer. PGC is a single app with no merchant — `cd jobs/pgc-make-payments && npm run pay` runs prepare → sign → submit against an in-process stub.
+You should see a generated payer address, then `Status: 200` and `Report delivered`. MPP is the same pair on port **4030**: `mpp-accept-payments` + `mpp-make-payments`, with `GATEWAY_URL=http://localhost:4030` on the payer. PGC is a single app with no merchant — `cd jobs/pgc-make-payments && npm run pay` runs prepare → sign → submit against an in-process stub, and `npm run quote` asks for quotes and awards the cheapest.
 
 The identity apps both show the Known to Atum credential: `cd jobs/identity/show-for-session && npm run token` shows it once for a session token and sends the token on gateway calls, and `cd jobs/identity/show-for-each-payment && npm run pay` shows it on a payment. Each prints what Atum checked, and `TAMPER` breaks one rule at a time.
 
@@ -71,6 +71,7 @@ Each app is a standalone project with its own tests, but the repo root has a thi
 | `npm test` | `test:smoke` (every job), then `test:demos` (the typecheck and offline tests of each demo that opts in) | None |
 | `npm run test:smoke:pending` | The same suites, with the stubs reporting settlement as still in flight — exercises the payer's re-attempt / wait path | None |
 | `npm run test:e2e` | Real, funded settlement for x402, MPP, and PGC against production-testnet | Real testnet funds (both chains) |
+| `npm run test:e2e:pgc-quote` | One real PGC payment through a quote: request quotes, award the cheapest, collect | Real testnet funds (Base Sepolia) |
 | `npm run test:all` | Smoke, then the funded e2e | Real testnet funds |
 | `npm run typecheck` | `tsc --noEmit` across every app | — |
 
@@ -86,7 +87,7 @@ npm run install:all
 npm test
 ```
 
-Hermetic: x402/MPP run the full `402 → pay → 200` flow in-process against a stub; PGC runs prepare → sign → submit → collect against its own stub; the identity apps run against stub authorization and gateway services — no gateway, no facilitator, no funds, no key required. It's the fast "is the wiring intact?" check; the funded e2e tests auto-skip.
+Hermetic: x402/MPP run the full `402 → pay → 200` flow in-process against a stub; PGC runs prepare → sign → submit → collect, and quote request → award → collect, against its own stub; the identity apps run against stub authorization and gateway services — no gateway, no facilitator, no funds, no key required. It's the fast "is the wiring intact?" check; the funded e2e tests auto-skip.
 
 ### Step 3 - Funded settlement — real testnet funds
 
@@ -118,7 +119,7 @@ npm run test:e2e
 
 Each `accept` app spawns the **real** `make` client against the hosted facilitator/gateway, so this exercises both sides (payer *and* merchant) of each protocol, each direction — four real settlements. Each prints a heartbeat (`⏳ … still settling — Ns elapsed`) while it settles (typically 25–40s per leg) and, on success, a direction-tagged summary with the corridor, amount, and on-chain transaction links. See the [settlement proof](../docs/settlement-proof.md) to verify the result on-chain.
 
-PGC runs alongside them as a fifth real settlement (`npm run pay` against `USE_STUB_GATEWAY=false`). It has no merchant pair — see [`pgc-make-payments`](pgc-make-payments). Unlike the x402/MPP suites, PGC's real run is not wrapped in a test that skips quietly when `PRIVATE_KEY` is unset — it exits non-zero.
+PGC runs alongside them as a fifth real settlement (`npm run pay` against `USE_STUB_GATEWAY=false`). It has no merchant pair — see [`pgc-make-payments`](pgc-make-payments). Unlike the x402/MPP suites, PGC's real run is not wrapped in a test that skips quietly when `PRIVATE_KEY` is unset — it exits non-zero. `npm run test:e2e:pgc-quote` settles one more PGC payment through a quote, on its own: `test:e2e` does not run it.
 
 **Options.** Set `SKIP_REVERSE=1` to run the forward leg only (a quick check, or a wallet funded on just one chain). A slow corridor needs no special handling — the payer re-attempts the purchase until it settles. To run one app alone, `cd` into it and `npm test` (add `RUN_REAL_E2E=1` for the funded legs).
 

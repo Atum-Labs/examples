@@ -1,14 +1,24 @@
 # pgc-make-payments
 
-An example client that programmatically prepares, signs, and submits a payment through the Atum Payment Gateway using [`@atumlabs/payment-gateway-client`](https://www.npmjs.com/package/@atumlabs/payment-gateway-client).
+An example client that programmatically prepares, signs, and submits a payment through the Atum Payment Gateway, or asks settlers for quotes and awards one, using [`@atumlabs/payment-gateway-client`](https://www.npmjs.com/package/@atumlabs/payment-gateway-client).
 
-There is no paired merchant. PGC is the direct gateway path (`prepare` → sign → submit → collect) — not an HTTP-gated `402` resource.
+There is no paired merchant. PGC is the direct gateway path (`prepare` → sign → submit → collect, or quote request → award → collect) — not an HTTP-gated `402` resource.
 
 > Licensed under MIT — see the [root LICENSE](../../LICENSE). The packages, gateway, chains, assets, and corridors shown here are testnet defaults. Atum makes no promise of support, maintenance, compatibility, or production availability.
 
+## Two ways to pay
+
+|  | `npm run pay` | `npm run quote` |
+| --- | --- | --- |
+| Gateway calls | `POST /v1/payments` | `POST /v1/payments/quote-requests`, then `POST /v1/payments/awards` |
+| Who chooses the settler | The gateway, from the settlers' quotes | You: you see every quote first |
+| What you sign | The payment, up to `MAX_SOURCE_AMOUNT`, before any settler quotes | Nothing until you choose; then the deposit for that quote's exact source amount |
+
+Both use the same settings, corridor and stub, and collect the payment the same way. [Paying with a quote](#paying-with-a-quote) covers `npm run quote`.
+
 ## How it works
 
-The client handles the full payment flow automatically:
+`npm run pay` handles the full payment flow automatically:
 
 1. Builds a payment request — corridor contract addresses come from the gateway's `GET /v1/defaults`, not from config.
 2. Signs a Permit2 authorization for the source token — signing itself costs nothing on-chain, and the escrow deposit executes only when the gateway settles. (In real mode the client also sends a one-off `approve(Permit2)` transaction if your allowance is short — see [Going to testnet / mainnet](#going-to-testnet--mainnet).)
@@ -113,6 +123,48 @@ Status: completed
 
 To watch the wait that resolves a slow settlement, run with `STUB_PENDING_ATTEMPTS=2` — no funds, no gateway.
 
+## Paying with a quote
+
+`npm run quote` asks settlers for quotes before anything is signed, shows every quote, and awards one:
+
+1. Opens a quote request for the same corridor, amount and `MAX_SOURCE_AMOUNT` as `npm run pay`. Opening it signs nothing.
+2. Reads the quotes once the quote window closes, and lists each one, cheapest first, with what was checked or why it cannot be awarded.
+3. Awards the cheapest quote whose settler signature verifies, that is within `MAX_SOURCE_AMOUNT`, and whose award deadline has not passed. The award signs the deposit for exactly that quote's source amount.
+4. Collects the payment as `npm run pay` does, with the same output and exit codes.
+
+```bash
+npm run quote
+```
+
+Expected output on the stub:
+
+```
+⚡  ATUM · Payment Gateway client · quote · stub  ·  no funds
+🔑  No PRIVATE_KEY set — signing this stub run with a throwaway key (0x…).
+🎯  Request pmt_f45bb75a9adc49258f64
+🛣️  0.05 pathUSD  ·  Base Sepolia USDC → Tempo (Moderato) pathUSD
+📡  Requesting quotes via stub gateway
+💬  2 quotes (qr_stub_0000000000000000)
+    0.050005 USDC from settler 0x00000000000000000000000000000000000000a2  ·  stub quote, signature not checked
+    0.05001 USDC from settler 0x00000000000000000000000000000000000000a1  ·  stub quote, signature not checked
+🏆  Awarding 0.050005 USDC from settler 0x00000000000000000000000000000000000000a2
+  ✅  Payment settled. — payment pay_stub_0000000000000000
+   Destination  Tempo (Moderato) pathUSD — arrived (stub)
+Status: completed
+```
+
+The stub's quotes come from no settler, so they carry no signature, and the stub run does not check one. Against a real gateway a quote line shows `✓ signed by did:pkh:…` with the settler's DID, or `✗` and the reason the quote is skipped.
+
+**Choosing settlers.** A valid signature says only that some key signed the quote. To award only settlers you trust, compare `signerDID` with your own list in `check` in [`src/quote.ts`](src/quote.ts):
+
+```ts
+const trustedSettlers = new Set(["did:pkh:eip155:84532:0xYourTrustedSettler"]);
+const verified = await verifyFulfillmentQuote(quote);
+if (!verified.valid || !trustedSettlers.has(verified.signerDID!)) return { problem: "settler not trusted" };
+```
+
+**Resuming.** The award's idempotency key is `award-` plus the printed request id: awards share one id namespace with `POST /v1/payments`, so it must differ from the quote request's id. If a run stops after its award, re-run it with the same id, for example `REQUEST_ID=pmt_f45bb75a9adc49258f64 npm run quote`. It re-opens the same quote request, finds the quote it awarded, and re-sends the same award, which returns that payment. It never awards a second quote. A quote request whose quotes all passed their award deadline cannot be awarded; a run without `REQUEST_ID` asks for new quotes.
+
 ## CLI copy-paste
 
 The same package ships command-line tools. After `npm install` they are on `npx`. The interesting split is **prepare and sign, review, then submit** — the document `--prepare-only` writes is not a description of the payment, it *is* the payment.
@@ -187,13 +239,44 @@ The SDK example (`npm run pay`) calls `ensureSourceApproval` when `RPC_URL` is s
 npx approve-permit2 "$SENDER" "$SOURCE" --rpc-url https://sepolia.base.org
 ```
 
+### Quotes from the CLI
+
+The quote flow has its own commands, with the same variables. An award needs the same Permit2 approval. From a script, `request-quote` opens the quote request, prints the quotes and the body it sent as JSON, and signs nothing:
+
+```bash
+# 1. ask for quotes, sign nothing
+npx request-quote --gateway "$GATEWAY" \
+  --max-source-amount 50010 \
+  --request-id quote_demo_1 \
+  "$SENDER" 50000 "$SOURCE" "$DEST" "$DESTINATION" \
+  > quotes.json
+```
+
+```bash
+# 2. award the cheapest quote in the file, and wait for the payout
+npx award-quote --from quotes.json --gateway "$GATEWAY" --wait
+```
+
+Award before the quotes' `award_deadline`. `award-quote` checks each quote's settler signature first, and its exit codes are those of `send-payment`. Re-running the same award returns the payment the first one made.
+
+At a terminal, `request-quote` does both steps in one run: it lists the quotes, you pick one with ↑/↓ and Enter and confirm what you pay, and it pays it:
+
+```bash
+npx request-quote --gateway "$GATEWAY" --wait \
+  --max-source-amount 50010 \
+  --request-id quote_demo_2 \
+  "$SENDER" 50000 "$SOURCE" "$DEST" "$DESTINATION"
+```
+
+List a quote request's quotes again with `npx quote-status --gateway "$GATEWAY" qr_…`. To take quotes only from settlers you trust, add `--allow-settler` with a settler's DID to `request-quote`, once per settler.
+
 ## Testing
 
 ```bash
 npm test
 ```
 
-Hermetic: the full prepare → sign → submit → collect flow runs against the in-process stub — no gateway, no funds, no key required. The session-token cases run against an in-process authorization service as well, and check what each gateway call carried.
+Hermetic: the full prepare → sign → submit → collect flow, and the quote flow from quote request to award and collection, run against the in-process stub — no gateway, no funds, no key required. The session-token cases run against an in-process authorization service as well, and check what each gateway call carried.
 
 ## Going to testnet / mainnet
 
@@ -217,7 +300,7 @@ For **mainnet** (where authorized by Atum), the steps are identical with Atum-au
 
 ## Session token (optional)
 
-A session token identifies your wallet to the Payment Gateway. The gateway does not require one, so this mode is off by default. With `USE_SESSION_TOKEN=true`, every gateway call (prepare, submit and each status check) carries the session token. [Session tokens](https://docs.atum.xyz/get-started/identity/session-tokens) explains what a session changes, and [`identity/show-for-session`](../identity/show-for-session) shows the session on its own.
+A session token identifies your wallet to the Payment Gateway. The gateway does not require one, so this mode is off by default. With `USE_SESSION_TOKEN=true`, every gateway call (prepare, submit and each status check, and for `npm run quote` the quote request and the award) carries the session token. [Session tokens](https://docs.atum.xyz/get-started/identity/session-tokens) explains what a session changes, and [`identity/show-for-session`](../identity/show-for-session) shows the session on its own.
 
 The token comes from Atum's authorization service. The client signs a presentation of your Known to Atum credential that answers a single-use nonce, and exchanges it for a short-lived token. `createSessionTokenSource` from `@atumlabs/payment-gateway-client/signing` keeps the token current, and the client asks it for the session on every call:
 
@@ -244,6 +327,8 @@ src/
 ├── client.ts        # prepare → sign → submit
 ├── display.ts       # Shared terminal chrome (banner, corridor, amount)
 ├── purchase.ts      # waitForStatus until the payment is terminal
+├── quote.ts         # quote request → list quotes → award one
+├── quotes.ts        # which quote to award, and the quote request body the award signs
 ├── setup.ts         # settings and checks, gateway client, approval, session, outcome
 ├── stub-auth.ts     # in-process authorization service for stub session runs
 └── stub-gateway.ts  # in-process gateway for stub runs and smoke tests
