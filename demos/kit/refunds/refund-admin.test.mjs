@@ -17,7 +17,7 @@ const main = (argv, env, deps) => refundMain(argv, env, { source: SOURCE, ...dep
 
 const fixture = (name) => JSON.parse(readFileSync(new URL(`../test/fixtures/${name}.json`, import.meta.url), 'utf8'));
 const available = fixture('refund-available');
-// What the real escrow did on the rehearsal's Arbitrum fork (rehearsal/refund-rehearsal.mjs): the calldata it
+// What the real escrow did on an anvil fork of Arbitrum mainnet: the calldata it
 // accepted for this refund, and its revert data.
 const GOLDEN_CALLDATA = readFileSync(new URL('../test/fixtures/refund-calldata.hex', import.meta.url), 'utf8').trim();
 const forkReverts = fixture('refund-reverts');

@@ -20,7 +20,7 @@ test('every entry point runs when reached through a symlinked dir', { skip: exis
   assert.equal(balance.status, 2, balance.stdout + balance.stderr);
   assert.equal(balance.stdout.trim().split('\n').at(-1), 'next: fix-setup');
   // With no arguments each of the others prints its usage or what is missing, and exits 2.
-  for (const file of ['pay-x402.mjs', 'bundle.mjs', 'wallet-admin.mjs', 'coinbase-wallet-admin.mjs', 'refund-admin.mjs']) {
+  for (const file of ['pay-x402.mjs', 'bundle.mjs', 'wallet-admin.mjs', 'refund-admin.mjs']) {
     const { status, stdout, stderr } = spawn(file);
     assert.equal(status, 2, `${file}: ${stdout}${stderr}`);
     assert.notEqual((stdout + stderr).trim(), '', file);

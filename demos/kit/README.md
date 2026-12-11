@@ -13,7 +13,6 @@ The parts every demo stack shares. A demo picks an agent, a wallet and a merchan
 | `atum/` | The purchase flow (`purchase.mjs`): quote, prepare, sign, submit, wait for the transfer authorization, and resume. `atum-gateway.mjs` talks to the Payment Gateway. `deposit-check.mjs` holds the checks a wallet runs on a deposit before it signs. |
 | `merchants/x402-standard-scheme/` | The merchant adapter for x402 merchants on the standard scheme (`exact`), built on the job [`x402-make-payments-standard-scheme`](../../jobs/x402-make-payments-standard-scheme). |
 | `wallets/privy/` | A Privy server wallet: the signer, the Privy policy that limits it, and the wallet admin's commands. |
-| `wallets/coinbase/` | A Coinbase CDP server account: the signer, the CDP policy that limits it, and the wallet admin's commands. Each request is signed fresh with the API key and wallet secret, so it runs from a shell or a shell agent, not from an agent whose credentials are fixed headers, such as Muse. |
 | `wallets/raw-key/` | A raw private key in a file, kept outside the app folder. |
 | `wallets/wallet-state.mjs` | What every wallet admin reads and reports: the token balance, the Permit2 allowance, gas, contract code, and refunds waiting. |
 | `runs/` | Run records, locks and heartbeats (`run-record.mjs`), and the rules that read a record into the agent's next step (`run-rules.mjs`). |
@@ -28,7 +27,7 @@ A demo is a folder beside this one. Its `stack.mjs` names everything that differ
 
 1. **Name the chains and limits.** The source (where the payer deposits), the destination (where the merchant is paid), the most a payment may give the merchant, and the fulfillment proxy that can authorize.
 2. **Pick a merchant adapter.** `x402Merchant({ destination, maxAmount, rpcs })` pays x402 merchants. A new protocol is a new adapter with the same shape (below).
-3. **Pick a wallet adapter.** `privyWallet`, `coinbaseWallet`, `rawKeyWallet({ appDir })`, or a new one with the same shape. A new wallet signs only after `checkDeposit` in `atum/deposit-check.mjs` passes, and needs a plain account: Permit2 recovers the signature, so a smart contract wallet doesn't work.
+3. **Pick a wallet adapter.** `privyWallet`, `rawKeyWallet({ appDir })`, or a new one with the same shape. A new wallet signs only after `checkDeposit` in `atum/deposit-check.mjs` passes, and needs a plain account: Permit2 recovers the signature, so a smart contract wallet doesn't work.
 4. **Build the purchase config** and hand it to `pay` and `resume` in `atum/purchase.mjs`, or to the agent command.
 5. **Give the agent its command.** `skillCommand(stack)` in `agent/skill-command.mjs` takes the stack's settings checks, its wallet report, and how to build the purchase config.
 
@@ -53,4 +52,4 @@ npm ci --prefix ../../jobs/x402-make-payments-standard-scheme
 npm test
 ```
 
-The tests run offline against stubs of the gateway, Privy, Coinbase, the merchant and the chains.
+The tests run offline against stubs of the gateway, Privy, the merchant and the chains.

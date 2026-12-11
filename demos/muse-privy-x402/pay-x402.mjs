@@ -4,14 +4,14 @@
 // the merchant, and this script hands that to the merchant as the x402 payment.
 //
 //   pay-x402 <url> --preview            the quote: what you pay, what the merchant gets, the fee
-//   pay-x402 <url> [--signer raw|privy|coinbase]  pay the merchant and print its response
+//   pay-x402 <url> [--signer raw|privy] pay the merchant and print its response
 //   pay-x402 <url> --dry-run            prepare and check the payment, sign nothing
 //   pay-x402 <url> --hold               pay the deposit but never send the authorization (refund demo)
 //   pay-x402 <url> --new-purchase       pay even though an earlier run for this URL is unfinished
 //   pay-x402 resume <run-dir>           continue a run that was cut off; never pays twice
 //
 // Config (env): GATEWAY_URL, FULFILLMENT_PROXY (required); PAYER_KEY_FILE (--signer raw), or
-// PAYER_ADDRESS with the Privy credential (--signer privy) or the CDP keys (--signer coinbase);
+// PAYER_ADDRESS with the Privy credential (--signer privy);
 // optional SOURCE_ASSET, SOURCE_LABEL, BASE_RPC_URLS, PAY_X402_RUNS.
 // Demo code: built for the agent payment demo, not a supported client.
 import path from 'node:path';
@@ -22,13 +22,12 @@ import { pay, resume } from '../kit/atum/purchase.mjs';
 import { UsageError } from '../kit/runs/run-record.mjs';
 import { privyWallet } from '../kit/wallets/privy/privy-wallet.mjs';
 import { rawKeyWallet } from '../kit/wallets/raw-key/raw-key-wallet.mjs';
-import { coinbaseWallet } from '../kit/wallets/coinbase/coinbase-wallet.mjs';
 import { purchaseConfig } from './stack.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
-/** The wallets the shell can pay with: a key file outside this folder, the demo's Privy wallet, or a Coinbase server account. */
-export const WALLETS = { raw: rawKeyWallet({ appDir: HERE }), privy: privyWallet, coinbase: coinbaseWallet };
+/** The wallets the shell can pay with: a key file outside this folder, or the demo's Privy wallet. */
+export const WALLETS = { raw: rawKeyWallet({ appDir: HERE }), privy: privyWallet };
 
 /** The purchase flow's cfg for the shell, paying with the wallet `signer` names. */
 export function config(env = process.env, { signer = 'raw' } = {}) {
@@ -54,7 +53,7 @@ async function main() {
     const opts = { preview: values.preview, dryRun: values['dry-run'], hold: values.hold, newPurchase: values['new-purchase'] };
     return (await pay(first, opts, config(process.env, { signer: values.signer }))).code;
   }
-  throw new UsageError('usage: pay-x402 <url> [--preview | --dry-run | --hold] [--new-purchase] [--signer raw|privy|coinbase] | pay-x402 resume <run-dir>');
+  throw new UsageError('usage: pay-x402 <url> [--preview | --dry-run | --hold] [--new-purchase] [--signer raw|privy] | pay-x402 resume <run-dir>');
 }
 
 // import.meta.url has its symlinks resolved and process.argv[1] doesn't: compare the real paths.
