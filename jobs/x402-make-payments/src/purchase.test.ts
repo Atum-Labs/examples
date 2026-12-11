@@ -115,3 +115,38 @@ test("does not re-attempt a URL fetch cannot parse", async () => {
   );
   assert.equal(attempts, 1, "a malformed MERCHANT_URL is a configuration error, not a network error");
 });
+
+// The gateway's facilitator answers a settled payment with the payout's hash and chain in the
+// standard x402 members and no fulfillmentConfirmation.
+function settledAs(report: Record<string, unknown>): Response {
+  return new Response(JSON.stringify({ ok: true }), {
+    headers: { "payment-response": Buffer.from(JSON.stringify(report)).toString("base64") },
+  });
+}
+
+async function printedBy(t: { mock: { method: typeof import("node:test").mock.method } }, report: Record<string, unknown>) {
+  const log = t.mock.method(console, "log", () => {});
+  await payPurchase(async () => settledAs(report), { intervalMs: 10 });
+  return log.mock.calls.map((call) => String(call.arguments[0]));
+}
+
+test("names the payout from the settle answer's transaction and network, and flags a finalizing one", async (t) => {
+  const payout = `0x${"22".repeat(32)}`;
+  const lines = await printedBy(t, {
+    success: true,
+    transaction: payout,
+    network: "eip155:42431",
+    extensions: { atum: { paymentId: "0xab", state: "finalizing" } },
+  });
+  assert.deepEqual(lines, [
+    "  ✅  Payment settled. — payment 0xab",
+    "   Destination  Tempo (Moderato) pathUSD — arrived",
+    `   destination payout: https://explore.testnet.tempo.xyz/tx/${payout}`,
+    "    payout on chain, not yet final (finalizing)",
+  ]);
+});
+
+test("a settle answer naming no payout says so", async (t) => {
+  const lines = await printedBy(t, { success: true, transaction: "", extensions: { atum: { paymentId: "0xab", state: "completed" } } });
+  assert.deepEqual(lines, ["  ✅  Payment settled. — payment 0xab", "   Destination  settlement details unavailable (no payout named)"]);
+});

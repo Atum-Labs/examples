@@ -34,6 +34,19 @@ const FACILITATOR_URL =
 // startup, rather than hardcoding them — they are Atum-network facts, not merchant
 // config. The stub uses built-in placeholders and contacts no gateway.
 const GATEWAY_URL = process.env.GATEWAY_URL ?? "https://payment-gw.production-testnet.atum.xyz";
+const GATEWAY_BASE = GATEWAY_URL.replace(/\/+$/, "");
+
+// Logs name the gateway and facilitator by origin only: their URLs can carry a credential.
+const GATEWAY_LABEL = urlOrigin(GATEWAY_URL) ?? "(GATEWAY_URL is not a valid URL)";
+const FACILITATOR_LABEL = urlOrigin(FACILITATOR_URL) ?? "(FACILITATOR_URL is not a valid URL)";
+
+function urlOrigin(url: string): string | undefined {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return undefined;
+  }
+}
 
 // The exact amount the merchant receives on the destination chain (atomic units).
 // Default 50000 = 0.05 of a 6-decimal token (e.g. Tempo pathUSD).
@@ -269,7 +282,7 @@ interface ChainDefaults {
 }
 
 async function fetchDefaults(chainId: string): Promise<ChainDefaults> {
-  const res = await fetch(`${GATEWAY_URL}/v1/defaults?chain_id=${encodeURIComponent(chainId)}`);
+  const res = await fetch(`${GATEWAY_BASE}/v1/defaults?chain_id=${encodeURIComponent(chainId)}`);
   if (!res.ok) {
     throw new Error(`GET /v1/defaults for ${chainId} failed: ${res.status} ${res.statusText}`);
   }
@@ -438,8 +451,8 @@ function stubFacilitator(): Facilitator {
 
       return {
         success: true,
-        transaction: `0x${"11".repeat(32)}`,
-        network: SOURCE_NETWORK,
+        transaction: `0x${"22".repeat(32)}`,
+        network: DEST_NETWORK,
         payer: "0x0000000000000000000000000000000000000000",
         extensions: { atum: { paymentId, state: "completed" } },
         fulfillmentConfirmation: {
@@ -480,43 +493,80 @@ const httpFacilitator: Facilitator = {
 const facilitator: Facilitator = USE_STUB_FACILITATOR ? stubFacilitator() : httpFacilitator;
 
 // ---------------------------------------------------------------------------
-// Settlement logging — print clickable explorer links instead of bare hashes,
-// the one-glance "did the funds move?" check (mirrors mpp-accept-payments).
-// Any chain not listed falls back to the raw hash plus its CAIP-2 id.
+// Settlement logging — the payment id and both legs as explorer links, the one-glance
+// "did the funds move?" check (mirrors mpp-accept-payments).
 // ---------------------------------------------------------------------------
 
-const TX_EXPLORERS: Record<string, string> = {
-  "eip155:84532": "https://sepolia.basescan.org/tx/", // Base Sepolia
-  "eip155:42431": "https://explore.testnet.tempo.xyz/tx/", // Tempo Moderato
-};
+// A settled /settle names the destination payout: `transaction` is its hash and `network`
+// its chain. The source deposit is not on it, so the merchant reads it from the payment's
+// status on the gateway, a public route keyed by the payment id.
+const STATUS_LOOKUP_TIMEOUT_MS = 5000;
+// What is logged from the answer must be a hash and a CAIP-2 chain id, not text that forges log lines.
+const TX_HASH = /^(0x)?[0-9A-Za-z]{16,128}$/;
+const CHAIN_ID = /^[-a-z0-9]{3,8}:[-_a-zA-Z0-9]{1,32}$/;
 
-function txLink(chainId: string | undefined, hash: string | undefined): string {
-  if (!hash) return "(none)";
-  const base = chainId ? TX_EXPLORERS[chainId] : undefined;
-  return base ? `${base}${hash}` : `${hash}${chainId ? ` (${chainId})` : ""}`;
+async function sourceDepositOf(
+  paymentId: string,
+): Promise<{ network?: string; hash: string } | { unavailable: string }> {
+  const lookup = `GET /v1/payments/{id}/status at ${GATEWAY_LABEL}`;
+  let body: unknown;
+  try {
+    const res = await fetch(`${GATEWAY_BASE}/v1/payments/${encodeURIComponent(paymentId)}/status`, {
+      signal: AbortSignal.timeout(STATUS_LOOKUP_TIMEOUT_MS),
+    });
+    if (!res.ok) return { unavailable: `${lookup} answered HTTP ${res.status}` };
+    body = await res.json();
+  } catch (err) {
+    // Not the error's message: fetch quotes the full URL in some of them.
+    const { name, cause } = (err ?? {}) as { name?: unknown; cause?: { code?: unknown } };
+    const why = name === "TimeoutError" ? "timed out" : typeof cause?.code === "string" ? cause.code : "failed";
+    return { unavailable: `${lookup} ${why}` };
+  }
+  const deposit = (body as { transactions?: { deposit?: { transaction_hash?: unknown; chain_id?: unknown } } })
+    ?.transactions?.deposit;
+  if (typeof deposit?.transaction_hash !== "string") return { unavailable: `${lookup} lists no deposit` };
+  if (!TX_HASH.test(deposit.transaction_hash)) return { unavailable: `${lookup} lists no readable deposit hash` };
+  return {
+    network: typeof deposit.chain_id === "string" && CHAIN_ID.test(deposit.chain_id) ? deposit.chain_id : undefined,
+    hash: deposit.transaction_hash,
+  };
 }
 
-// x402's /settle reports the *fulfillment* transaction (verified on-chain: a call to the
-// destination chain's fulfillmentProxy), NOT the source escrow deposit. Only label a leg when
-// the confirmation names it explicitly — otherwise print the tx without guessing the chain.
-function logSettlement(settled: SettleResponse): void {
+// The sale and where the money moved, as the MPP merchant logs it. Runs after the resource is
+// served, so the status lookup never holds up delivery, and prints one payment's lines together.
+async function logSale(settled: SettleResponse, paymentId: string | undefined): Promise<void> {
   const c = settled.fulfillmentConfirmation ?? {};
-  const sourceChain = (c.source_chain_id as string | undefined) ?? SOURCE_NETWORK;
-  const sourceHash = c.source_tx_hash as string | undefined;
-  const destChain = (c.destination_chain_id as string | undefined) ?? DEST_NETWORK;
-  const destHash = c.destination_tx_hash as string | undefined;
   const stub = Boolean(c.stub) || USE_STUB_FACILITATOR;
+  let sourceNetwork = (c.source_chain_id as string | undefined) ?? SOURCE_NETWORK;
+  let sourceHash = c.source_tx_hash as string | undefined;
+  let depositMissing: string | undefined;
+  if (!stub && !sourceHash && paymentId) {
+    const deposit = await sourceDepositOf(paymentId);
+    if ("hash" in deposit) {
+      sourceNetwork = deposit.network ?? sourceNetwork;
+      sourceHash = deposit.hash;
+    } else {
+      depositMissing = deposit.unavailable;
+    }
+  }
+
+  // A finalizing payout is on chain but can still be dropped; say so where it is served.
+  const notFinal =
+    settled.extensions?.atum?.state === "finalizing" ? " (finalizing: payout on chain, not yet final)" : "";
+  console.log(
+    stub
+      ? `✅  → 200: settled (stub — no funds moved)${paymentId ? ` — payment ${paymentId}` : ""}${notFinal}`
+      : `✅  → 200: settled${paymentId ? ` — payment ${paymentId}` : ""}${notFinal}`,
+  );
   logArrival({
-    destNetwork: destChain,
+    destNetwork: (c.destination_chain_id as string | undefined) ?? (settled.network || DEST_NETWORK),
     destAsset: DEST_ASSET,
-    destHash,
-    sourceNetwork: sourceChain,
+    destHash: (c.destination_tx_hash as string | undefined) ?? (settled.transaction || undefined),
+    sourceNetwork,
     sourceHash,
     stub,
   });
-  if (!stub && !sourceHash && !destHash && settled.transaction) {
-    console.log(`   settlement tx: ${txLink(settled.network, settled.transaction)}`);
-  }
+  if (depositMissing) console.log(`   (source deposit not shown: ${depositMissing})`);
 }
 
 // ---------------------------------------------------------------------------
@@ -687,13 +737,9 @@ function buildApp(requirements: PaymentRequirements): express.Express {
       ledger.record(paymentId, RESOURCE_BODY);
     }
 
-    console.log(
-      USE_STUB_FACILITATOR
-        ? `✅  → 200: settled (stub — no funds moved)${paymentId ? ` — payment ${paymentId}` : ""}`
-        : `✅  → 200: settled${paymentId ? ` — payment ${paymentId}` : ""}`,
-    );
-    logSettlement(settled);
     res.json(RESOURCE_BODY);
+    // logSale handles its own failures; the catch keeps a later slip from stopping the merchant.
+    logSale(settled, paymentId).catch(() => console.log("   (sale log failed)"));
   });
 
   return app;
@@ -718,7 +764,7 @@ async function main(): Promise<void> {
     `x402 merchant starting (${
       USE_STUB_FACILITATOR
         ? "stub (local, no funds)"
-        : `real ${FACILITATOR_URL} · corridor from ${GATEWAY_URL}/v1/defaults`
+        : `real facilitator ${FACILITATOR_LABEL} · corridor from ${GATEWAY_LABEL}/v1/defaults`
     })`,
   );
   const corridor = await resolveCorridor();
