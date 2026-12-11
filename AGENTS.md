@@ -17,6 +17,7 @@ Each app is a standalone npm package (no workspaces). The repo root has a thin o
 | --- | --- | --- | --- |
 | `x402-accept-payments` | merchant | 4020 | `x402-make-payments` |
 | `x402-make-payments` | payer | — | `x402-accept-payments` |
+| `x402-make-payments-standard-scheme` | payer | — | — (any merchant on the standard x402 scheme) |
 | `mpp-accept-payments` | merchant | 4030 | `mpp-make-payments` |
 | `mpp-make-payments` | payer | — | `mpp-accept-payments` |
 | `pgc-make-payments` | payer | — | — (direct Payment Gateway client) |
