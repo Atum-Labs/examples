@@ -12,6 +12,7 @@ import { createHash, createPublicKey, randomBytes, verify, type JsonWebKey } fro
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { ethers } from "ethers";
+import { verifyDeclaration, type SignedDeclaration } from "@atumlabs/payment-gateway-client/signing";
 import { startStubGateway } from "./stub-gateway.js";
 import { startStubAuth, stubCredential } from "./stub-auth.js";
 
@@ -131,6 +132,31 @@ test("shows the payout while it is finalizing, then reports completed", async ()
   assert.ok(completed > notFinal, `expected Status: completed after the payout:\n${result.output}`);
   assert.equal(result.output.match(/Payment settled\./g)?.length, 1, `the payout is shown once:\n${result.output}`);
 });
+
+// A run whose wait ends with the payout on chain but not yet final exits 5 and prints the command
+// that resumes it. The gateway counts a signed request's signer beside its request id, so a payment
+// started in session mode is the same payment only when it is resumed in session mode: the printed
+// command carries USE_SESSION_TOKEN=true exactly when the run had it.
+for (const session of [false, true]) {
+  test(`a ${session ? "session" : "plain"} run that ends finalizing prints a resume command ${session ? "with" : "without"} USE_SESSION_TOKEN=true`, async () => {
+    const result = await runClient({
+      ...STUB_ENV,
+      PRIVATE_KEY: randomPrivateKey(),
+      STUB_PENDING_ATTEMPTS: "0", // finalizing from the submit, so the short wait ends finalizing
+      STUB_FINALIZING_CHECKS: "1000",
+      STUB_WAIT_BUDGET_MS: "200",
+      ...(session ? { USE_SESSION_TOKEN: "true" } : {}),
+    });
+    assert.equal(result.exitCode, 5, `expected exit 5, paid but not yet final:\n${result.output}`);
+    const hint = result.output.match(/re-run with (\S+(?: \S+)?) to wait again/);
+    assert.ok(hint, `expected the resume command:\n${result.output}`);
+    if (session) {
+      assert.match(hint[1], /^USE_SESSION_TOKEN=true REQUEST_ID=pmt_[0-9a-f]+$/);
+    } else {
+      assert.match(hint[1], /^REQUEST_ID=pmt_[0-9a-f]+$/);
+    }
+  });
+}
 
 // A payment waiting on its refund is not final: a late delivery can still complete it. The
 // payer must be told not to pay again, and how to reach the refund, by the payment's id.
@@ -454,6 +480,75 @@ test("a session run sends the token on prepare, submit and every status check", 
   }
 });
 
+// The gateway ties a session to the payment through the request's signer, so a session run
+// submits a request signed by the session's wallet. The proof is checked on the body the gateway
+// received, so it also proves nothing changed after signing: it covers sender_auth's signatures.
+test("a session run submits a payment request signed by the session's wallet", async () => {
+  const gateway = await startStubGateway();
+  const auth = await startStubAuth();
+  try {
+    const env = sessionRun(gateway.url, auth.url);
+    const address = new ethers.Wallet(env.PRIVATE_KEY).address;
+    const result = await runClient(env);
+    assert.equal(result.exitCode, 0, `client exited non-zero:\n${result.output}`);
+    assert.ok(
+      result.output.includes(`Payment request signed by ${address}, the session's wallet`),
+      `expected the signed-request line:\n${result.output}`,
+    );
+
+    const requests = gateway.submittedRequests();
+    assert.equal(requests.length, 1, `expected exactly one submission:\n${result.output}`);
+    const submitted = requests[0] as unknown as SignedDeclaration;
+    assert.ok(submitted.proof, "the submitted request carries no document proof");
+    assert.equal(
+      submitted.proof.verificationMethod,
+      `did:pkh:eip155:84532:${address.toLowerCase()}#blockchainAccountId`,
+    );
+    assert.equal(submitted.proof.proofPurpose, "assertionMethod");
+    const { signer } = await verifyDeclaration(submitted).catch((error: Error) =>
+      assert.fail(`the proof does not verify over the submitted request: ${error.message}`),
+    );
+    assert.ok(signer.kind === "recovered-secp256k1", `expected a recovered signer, got ${signer.kind}`);
+    assert.equal(signer.address.toLowerCase(), address.toLowerCase(), "the proof recovers another signer than the wallet");
+  } finally {
+    await auth.close();
+    await gateway.close();
+  }
+});
+
+// A session run signs the payment request with its EVM wallet, so a non-EVM source stops the run
+// at startup, with the other settings it checks, before any call to the gateway or to auth.
+test("a session run with a non-EVM SOURCE_NETWORK stops at startup, before any call", async () => {
+  const gateway = await startStubGateway();
+  const auth = await startStubAuth();
+  try {
+    const result = await runClient({ ...sessionRun(gateway.url, auth.url), SOURCE_NETWORK: "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1" });
+    assert.notEqual(result.exitCode, 0, `expected a non-zero exit:\n${result.output}`);
+    assert.match(result.output, /SOURCE_NETWORK must be an eip155 chain/);
+    assert.deepEqual(gateway.calls(), [], "the gateway was called before the stop");
+    assert.equal(auth.tokensIssued.length, 0, "auth issued a token before the stop");
+  } finally {
+    await auth.close();
+    await gateway.close();
+  }
+});
+
+test("without USE_SESSION_TOKEN the payment request carries no document proof", async () => {
+  const gateway = await startStubGateway();
+  try {
+    const { USE_SESSION_TOKEN: _on, AUTH_URL: _auth, CREDENTIAL_FILE: _file, ...plain } = sessionRun(gateway.url, "");
+    const result = await runClient(plain);
+    assert.equal(result.exitCode, 0, `client exited non-zero:\n${result.output}`);
+    assert.doesNotMatch(result.output, /Payment request signed by/);
+    const requests = gateway.submittedRequests();
+    assert.equal(requests.length, 1, `expected exactly one submission:\n${result.output}`);
+    assert.equal("proof" in requests[0], false, "an unsigned run must not attach a proof");
+    assert.equal("@context" in requests[0], false, "an unsigned run must not attach a JSON-LD context");
+  } finally {
+    await gateway.close();
+  }
+});
+
 test("a refused session does not stop the payment: the calls go without a token", async () => {
   const gateway = await startStubGateway();
   const auth = await startStubAuth({ refuse: true });
@@ -503,5 +598,6 @@ test("a stub session run says every gateway call carried the token", async () =>
   const result = await runClient({ ...STUB_ENV, USE_SESSION_TOKEN: "true", STUB_PENDING_ATTEMPTS: "1" });
   assert.equal(result.exitCode, 0, `client exited non-zero:\n${result.output}`);
   assert.match(result.output, /Session token for 0x[0-9a-fA-F]{40}, sent on every gateway call/);
+  assert.match(result.output, /Payment request signed by 0x[0-9a-fA-F]{40}, the session's wallet/);
   assert.match(result.output, /(\d+) of \1 gateway calls carried the key-bound session token and a proof/);
 });

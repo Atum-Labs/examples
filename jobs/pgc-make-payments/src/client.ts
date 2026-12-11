@@ -18,11 +18,13 @@ import {
   isTerminalStatus,
   assetChainId,
   defaultGateway,
+  type PaymentRequest,
   type PaymentTransactions,
 } from "@atumlabs/payment-gateway-client";
 import {
   SessionTokenError,
   createSessionTokenSource,
+  signDeclaration,
   signerFromEthersWallet,
 } from "@atumlabs/payment-gateway-client/signing";
 import { collectPayment } from "./purchase.js";
@@ -79,6 +81,16 @@ if (USE_SESSION_TOKEN && !USE_STUB_GATEWAY && !CREDENTIAL_FILE) {
   process.exit(1);
 }
 
+// A session run signs the payment request with the EVM wallet in PRIVATE_KEY, so it pays from an
+// EVM chain. Checked here, with the other settings, before any call to the gateway or to auth.
+if (USE_SESSION_TOKEN && !/^eip155:[0-9]+$/.test(SOURCE_NETWORK)) {
+  console.error(
+    "Error: USE_SESSION_TOKEN=true signs the payment request with the EVM wallet in PRIVATE_KEY, " +
+      `so SOURCE_NETWORK must be an eip155 chain, got "${SOURCE_NETWORK}".`,
+  );
+  process.exit(1);
+}
+
 if (!USE_STUB_GATEWAY && !ADDRESS_RE.test(RAW_DEST_ADDRESS)) {
   console.error("Error: DEST_ADDRESS is required in .env for real settlement (a 0x-prefixed 20-byte address).");
   process.exit(1);
@@ -124,6 +136,10 @@ const privateKey = PRIVATE_KEY || ethers.Wallet.createRandom().privateKey;
 // Don't put REQUEST_ID in .env: a value left set there would make every run
 // re-attempt the same payment.
 const requestId = REQUEST_ID || `pmt_${randomBytes(10).toString("hex")}`;
+// The command that resumes this payment. The gateway counts a signed request's signer as part
+// of the payment's identity, beside its request id, so a payment started in session mode is the
+// same payment only when it is resumed in session mode: the command carries the setting.
+const resumeWith = `${USE_SESSION_TOKEN ? "USE_SESSION_TOKEN=true " : ""}REQUEST_ID=${requestId}`;
 
 const wallet = new ethers.Wallet(privateKey);
 const depositor = wallet.address;
@@ -206,6 +222,23 @@ function sessionTokens(stubAuth: StubAuth | undefined) {
   });
 }
 
+/**
+ * Signs the payment request as a document, by the wallet the session is for: a Data Integrity
+ * proof whose verificationMethod is the wallet's did:pkh on the source chain.
+ *
+ * A session names a wallet, not a payment. The gateway ties the two together through the
+ * request's signer, the wallet its proof recovers to, which must be the session's. An unsigned
+ * request has no signer, so nothing ties it to the session.
+ *
+ * The proof covers sender_auth's signatures, so it is made after them, over the request as it is
+ * sent: a member changed afterwards would no longer verify.
+ */
+async function signedByWallet(request: PaymentRequest): Promise<PaymentRequest> {
+  // SOURCE_NETWORK is an eip155 chain here: a session run checks it at startup.
+  const chainId = Number(SOURCE_NETWORK.split(":")[1]);
+  return signDeclaration(request, signerFromEthersWallet(wallet), { chainId });
+}
+
 async function main(): Promise<void> {
   const stub = USE_STUB_GATEWAY
     ? await startStubGateway({
@@ -262,9 +295,15 @@ async function main(): Promise<void> {
     });
     await signPaymentRequest(paymentRequest, signer);
 
+    // In session mode the wallet also signs the request itself, last, so the proof covers the
+    // request exactly as it is submitted. Its signer becomes part of the payment's identity at
+    // the gateway, beside the request id, so resume a payment in the mode it was started in.
+    const requestBody = session ? await signedByWallet(paymentRequest) : paymentRequest;
+    if (session) line("🔏", `Payment request signed by ${depositor}, the session's wallet`);
+
     let submitted;
     try {
-      submitted = await client.payments.submitPayment({ requestBody: paymentRequest });
+      submitted = await client.payments.submitPayment({ requestBody });
     } catch (error) {
       // A thrown error does not mean no payment was created — a request that
       // timed out may still have been accepted. The request_id is the handle
@@ -272,7 +311,7 @@ async function main(): Promise<void> {
       if (isGatewayTimeoutError(error)) {
         throw new Error(
           `submit timed out; the payment may still have been accepted. ` +
-            `Re-run under REQUEST_ID=${requestId} to collect it.`,
+            `Re-run under ${resumeWith} to collect it.`,
           { cause: error },
         );
       }
@@ -322,6 +361,9 @@ async function main(): Promise<void> {
       ? { status: submitted.status, snapshot: submitted }
       : await collectPayment(() => client.payments.getPaymentStatus({ paymentId: submitted.payment_id }), {
           onPayout: showPayout,
+          // A stub run can end the wait early, to show how a run ends when the payout is on chain
+          // but not yet final.
+          ...(stub && process.env.STUB_WAIT_BUDGET_MS ? { budgetMs: Number(process.env.STUB_WAIT_BUDGET_MS) } : {}),
         });
 
     if (outcome.status !== "completed" && outcome.status !== "finalizing") {
@@ -343,7 +385,7 @@ async function main(): Promise<void> {
       // becomes completed; exit 5 says so, as send-payment does, without reporting a failure.
       console.log(
         `Payment ${submitted.payment_id} is paid on chain but not yet final. Check it with ` +
-          `\`npx payment-status ${submitted.payment_id}\`, or re-run with REQUEST_ID=${requestId} to wait again.`,
+          `\`npx payment-status ${submitted.payment_id}\`, or re-run with ${resumeWith} to wait again.`,
       );
       process.exitCode = 5;
     }
