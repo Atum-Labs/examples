@@ -6,6 +6,7 @@ One granular job per app: a payer or a merchant for one protocol, or one way of 
 | --- | --- |
 | [`x402-accept-payments`](x402-accept-payments) | Accept a payment over x402 (merchant, port 4020) |
 | [`x402-make-payments`](x402-make-payments) | Pay an x402 merchant |
+| [`x402-make-payments-standard-scheme`](x402-make-payments-standard-scheme) | Pay an x402 merchant on the standard scheme (`exact`), from a wallet on another chain |
 | [`mpp-accept-payments`](mpp-accept-payments) | Accept a payment over MPP (merchant, port 4030) |
 | [`mpp-make-payments`](mpp-make-payments) | Pay an MPP merchant |
 | [`pgc-make-payments`](pgc-make-payments) | Pay through the Payment Gateway client directly, with no merchant |
