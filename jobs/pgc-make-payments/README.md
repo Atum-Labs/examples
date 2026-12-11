@@ -12,7 +12,7 @@ There is no paired merchant. PGC is the direct gateway path (`prepare` → sign 
 | --- | --- | --- |
 | Gateway calls | `POST /v1/payments` | `POST /v1/payments/quote-requests`, then `POST /v1/payments/awards` |
 | Who chooses the settler | The gateway, from the settlers' quotes | You: you see every quote first |
-| What you sign | The payment, up to `MAX_SOURCE_AMOUNT`, before any settler quotes | Nothing until you choose; then the deposit for that quote's exact source amount |
+| What you sign | The payment, up to `MAX_SOURCE_AMOUNT`, before any settler quotes | No payment until you choose; then the deposit for that quote's exact source amount |
 
 Both use the same settings, corridor and stub, and collect the payment the same way. [Paying with a quote](#paying-with-a-quote) covers `npm run quote`.
 
@@ -127,7 +127,7 @@ To watch the wait that resolves a slow settlement, run with `STUB_PENDING_ATTEMP
 
 `npm run quote` asks settlers for quotes before anything is signed, shows every quote, and awards one:
 
-1. Opens a quote request for the same corridor, amount and `MAX_SOURCE_AMOUNT` as `npm run pay`. Opening it signs nothing.
+1. Opens a quote request for the same corridor, amount and `MAX_SOURCE_AMOUNT` as `npm run pay`. Opening it authorizes no payment.
 2. Reads the quotes once the quote window closes, and lists each one, cheapest first, with what was checked or why it cannot be awarded.
 3. Awards the cheapest quote whose settler signature verifies, that is within `MAX_SOURCE_AMOUNT`, and whose award deadline has not passed. The award signs the deposit for exactly that quote's source amount.
 4. Collects the payment as `npm run pay` does, with the same output and exit codes.
@@ -155,7 +155,7 @@ Status: completed
 
 The stub's quotes come from no settler, so they carry no signature, and the stub run does not check one. Against a real gateway a quote line shows `✓ signed by did:pkh:…` with the settler's DID, or `✗` and the reason the quote is skipped.
 
-**Choosing settlers.** A valid signature says only that some key signed the quote. To award only settlers you trust, compare `signerDID` with your own list in `check` in [`src/quote.ts`](src/quote.ts):
+**Choosing settlers.** A valid signature says only that some key signed the quote. To award only settlers you trust, compare `signerDID` with your own list where `check` in [`src/quote.ts`](src/quote.ts) verifies the signature. Every quote goes through it, a quote already awarded included:
 
 ```ts
 const trustedSettlers = new Set(["did:pkh:eip155:84532:0xYourTrustedSettler"]);
@@ -163,7 +163,7 @@ const verified = await verifyFulfillmentQuote(quote);
 if (!verified.valid || !trustedSettlers.has(verified.signerDID!)) return { problem: "settler not trusted" };
 ```
 
-**Resuming.** The award's idempotency key is `award-` plus the printed request id: awards share one id namespace with `POST /v1/payments`, so it must differ from the quote request's id. If a run stops after its award, re-run it with the same id, for example `REQUEST_ID=pmt_f45bb75a9adc49258f64 npm run quote`. It re-opens the same quote request, finds the quote it awarded, and re-sends the same award, which returns that payment. It never awards a second quote. A quote request whose quotes all passed their award deadline cannot be awarded; a run without `REQUEST_ID` asks for new quotes.
+**Resuming.** The award's idempotency key is `award-` plus the printed request id: awards share one id namespace with `POST /v1/payments`, so it must differ from the quote request's id. If a run stops after its award, re-run it with the same id, for example `REQUEST_ID=pmt_f45bb75a9adc49258f64 npm run quote`. It re-opens the same quote request, finds the quote it awarded, checks it as it checks every quote (except for the award deadline, which that award already met), and re-sends the same award, which returns that payment. It never awards a second quote: if the awarded quote fails its check, the run stops. A quote request whose quotes all passed their award deadline cannot be awarded; a run without `REQUEST_ID` asks for new quotes.
 
 ## CLI copy-paste
 

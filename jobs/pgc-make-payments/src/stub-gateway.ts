@@ -18,7 +18,6 @@ import type { AddressInfo } from "node:net";
 // settler, so they do not pass a quote signature check.
 
 const STUB_PAYMENT_ID = "pay_stub_0000000000000000";
-const STUB_QUOTE_REQUEST_ID = "qr_stub_0000000000000000";
 
 // Two settlers, quoting 2 and 1 bps over the fulfillment amount: the cheaper quote is not the first.
 const STUB_SETTLERS = ["0x00000000000000000000000000000000000000a1", "0x00000000000000000000000000000000000000a2"];
@@ -49,10 +48,17 @@ export interface StubGatewayOptions {
   finalizingChecks?: number;
   /** The status this payment ends in, once pendingAttempts and finalizingChecks are exhausted. Default: "completed". */
   settleAs?: StubOutcome;
-  /** The source amount of each quote, in order. Default: 2 and 1 bps over the fulfillment amount. */
+  /** The source amount of each quote, in order; empty for none. Default: 2 and 1 bps over the fulfillment amount. */
   quoteSourceAmounts?: string[];
-  /** A new quote request answers `collecting` with no quotes yet; its status lists them. Default: false. */
+  /**
+   * A new quote request answers `collecting` with no quotes yet, and its first status read is still
+   * `collecting` with only the first quote; later reads list them all. Default: false.
+   */
   quotesCollecting?: boolean;
+  /** How long each quote stays awardable, in ms from when it is made; negative for already lapsed. Default: 30000. */
+  quoteAwardDeadlineMs?: number;
+  /** A new quote request answers with its first quote marked awarded, as no honest gateway would. Default: false. */
+  forgeAward?: boolean;
 }
 
 export interface StubGateway {
@@ -140,25 +146,27 @@ function awardTermsOf(body: Record<string, unknown>): string {
 }
 
 interface StubQuoteRequest {
+  id: string;
   requestId: string;
+  statusReads: number;
   body: Record<string, unknown>;
   quotes: { quote_id: string; fulfillment_quote: Record<string, unknown>; awarded_payment_id: string | null }[];
 }
 
 // What a settler quotes for this quote request. The quote embeds the request it prices, as a
 // settler's does, so the client can check the quote is for its own request.
-function stubQuotes(body: Record<string, unknown>, sourceAmounts: string[] | undefined): StubQuoteRequest["quotes"] {
+function stubQuotes(body: Record<string, unknown>, options: StubGatewayOptions): StubQuoteRequest["quotes"] {
   const fulfillment = BigInt(String(body.fulfillment_amount));
-  const amounts = sourceAmounts ?? STUB_MARKUPS_BPS.map((bps) => String(fulfillment + (fulfillment * bps + 9999n) / 10000n));
+  const amounts = options.quoteSourceAmounts ?? STUB_MARKUPS_BPS.map((bps) => String(fulfillment + (fulfillment * bps + 9999n) / 10000n));
   const source = body.source as { asset_identifier: string; account: string };
   const [destination] = body.destination as { asset_identifier: string; account: string }[];
   return amounts.map((sourceAmount, i) => ({
     quote_id: `0x${createHash("sha256").update(`stub quote ${i} ${String(body.request_id)}`).digest("hex")}`,
-    awarded_payment_id: null,
+    awarded_payment_id: options.forgeAward && i === 0 ? STUB_PAYMENT_ID : null,
     fulfillment_quote: {
       version: "1.0",
       source_amount: sourceAmount,
-      award_deadline: new Date(Date.now() + 30_000).toISOString(),
+      award_deadline: new Date(Date.now() + (options.quoteAwardDeadlineMs ?? 30_000)).toISOString(),
       source: { id: source.asset_identifier, account: source.account },
       destination: { id: destination.asset_identifier, account: destination.account },
       settler_address: STUB_SETTLERS[i % STUB_SETTLERS.length],
@@ -226,11 +234,24 @@ export function startStubGateway(options: StubGatewayOptions = {}): Promise<Stub
     );
   };
 
-  const batchStatus = (batch: StubQuoteRequest) => ({
-    quote_request_id: STUB_QUOTE_REQUEST_ID,
-    status: batch.quotes.some((q) => q.awarded_payment_id) ? "awarded" : "ready",
-    quotes: batch.quotes,
-  });
+  // The status a closed quote request has, as the gateway derives it: awarded, else ready while any
+  // quote is awardable or there are none, else expired. An empty one says why.
+  const batchStatus = (batch: StubQuoteRequest) => {
+    const now = Date.now();
+    const status = batch.quotes.some((q) => q.awarded_payment_id)
+      ? "awarded"
+      : batch.quotes.length === 0 || batch.quotes.some((q) => Date.parse(String(q.fulfillment_quote.award_deadline)) > now)
+        ? "ready"
+        : "expired";
+    return {
+      quote_request_id: batch.id,
+      status,
+      quotes: batch.quotes,
+      ...(batch.quotes.length === 0
+        ? { error: { code: "NO_SETTLER_FOR_CORRIDOR", message: "no settler serves this source and destination pair" } }
+        : {}),
+    };
+  };
 
   const server: Server = createServer((req, res) => {
     void (async () => {
@@ -271,8 +292,14 @@ export function startStubGateway(options: StubGatewayOptions = {}): Promise<Stub
           return;
         }
         // As the gateway does: the same request id answers with the batch it opened, deadlines included.
-        const batch = existing ?? { requestId, body, quotes: stubQuotes(body, options.quoteSourceAmounts) };
-        quoteRequests.set(STUB_QUOTE_REQUEST_ID, batch);
+        const batch = existing ?? {
+          id: `qr_stub_${String(quoteRequests.size).padStart(16, "0")}`,
+          requestId,
+          body,
+          statusReads: 0,
+          quotes: stubQuotes(body, options),
+        };
+        quoteRequests.set(batch.id, batch);
         const { quote_deadline, fulfillment_deadline } = batch.body;
         const collecting = !existing && options.quotesCollecting === true;
         send(res, 200, {
@@ -292,7 +319,12 @@ export function startStubGateway(options: StubGatewayOptions = {}): Promise<Stub
           send(res, 404, { code: "NOT_FOUND", message: `no quote request ${batchMatch[1]}` });
           return;
         }
-        send(res, 200, batchStatus(batch));
+        batch.statusReads += 1;
+        const stillCollecting = options.quotesCollecting === true && batch.statusReads === 1;
+        send(res, 200, {
+          ...batchStatus(batch),
+          ...(stillCollecting ? { status: "collecting", quotes: batch.quotes.slice(0, 1), error: undefined } : {}),
+        });
         return;
       }
 
@@ -309,7 +341,7 @@ export function startStubGateway(options: StubGatewayOptions = {}): Promise<Stub
         if (!replay && batch.quotes.some((q) => q.awarded_payment_id)) {
           send(res, 409, {
             code: "QUOTE_REQUEST_ALREADY_AWARDED",
-            message: `quote request ${STUB_QUOTE_REQUEST_ID} is already awarded`,
+            message: `quote request ${batch.id} is already awarded`,
           });
           return;
         }

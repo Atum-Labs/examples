@@ -159,6 +159,8 @@ export const settings = {
   destinationAsset: `${DEST_NETWORK}/erc20:${DEST_ASSET}`,
   fulfillmentAmount: FULFILLMENT_AMOUNT,
   maxSourceAmount: MAX_SOURCE_AMOUNT,
+  /** The settings that resume this run's request, e.g. `REQUEST_ID=pmt_…`. */
+  resumeWith,
 } as const;
 
 /** A gateway client ready to pay: the source approved and the session, if any, started. */
@@ -326,31 +328,43 @@ export function announceRequest(gateway: Gateway, what: string): void {
     `${formatAmount(FULFILLMENT_AMOUNT)} ${assetName(DEST_ASSET)}  ·  ` +
       corridorLabel(SOURCE_NETWORK, SOURCE_ASSET, DEST_NETWORK, DEST_ASSET),
   );
-  line("📡", `Requesting ${what} via ${USE_STUB_GATEWAY ? "stub gateway" : gateway.url}`);
+  line("📡", `Requesting ${what} via ${USE_STUB_GATEWAY ? "stub gateway" : originOf(gateway.url)}`);
+}
+
+// A gateway URL can carry a credential, so output names its origin only.
+function originOf(url: string): string {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return "(GATEWAY_URL is not a valid URL)";
+  }
 }
 
 /**
- * Explain a call that creates a payment and threw.
+ * Explain a call that creates a payment or a quote request and threw.
  *
- * A thrown error does not mean no payment was created — a request that timed out may still have
+ * A thrown error does not mean nothing was created — a request that timed out may still have
  * been accepted. The request id is the handle that survives that gap; never recover by starting
  * a new one.
  *
- * @param action - the call that threw, e.g. `submit`
+ * @param action - the call that threw: `submit`, `quote request` or `award`
+ * @param id - the request id the call sent, when it is not this run's own
  */
-export function paymentCallError(error: unknown, action: string): Error {
+export function paymentCallError(error: unknown, action: string, id: string = requestId): Error {
+  // A quote request creates no payment; a submit or an award does.
+  const what = action === "quote request" ? "quote request" : "payment";
   if (isGatewayTimeoutError(error)) {
     return new Error(
-      `${action} timed out; the payment may still have been accepted. ` +
-        `Re-run under ${resumeWith} to collect it.`,
+      `${action} timed out; the ${what} may still have been ${what === "payment" ? "accepted" : "opened"}. ` +
+        `Re-run under ${resumeWith} to ${what === "payment" ? "collect it" : "read its quotes"}.`,
       { cause: error },
     );
   }
   const gwError = getErrorResponse(error);
   if (gwError?.code === "IDEMPOTENCY_TERMS_MISMATCH") {
     return new Error(
-      `request id ${requestId} already identifies a payment with different economics. ` +
-        `Re-submitting cannot amend that payment; a genuinely different one needs a new id.`,
+      `request id ${id} already identifies a ${what} with different economics. ` +
+        `Re-submitting cannot amend that ${what}; a genuinely different one needs a new id.`,
       { cause: error },
     );
   }

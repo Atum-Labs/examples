@@ -71,6 +71,11 @@ test("the cheapest quote with no problem is chosen", () => {
 
 // Awarding the cheaper quote on a re-run would be a second payment for the same request.
 test("a quote already awarded is chosen over a cheaper one that could be awarded", () => {
-  const listed = [quote("cheaper", "50005"), quote("awarded", "50010", "pay_1")];
+  const listed = [quote("cheaper", "50005"), { ...quote("awarded", "50010", "pay_1"), awarded: true }];
   assert.equal(chooseQuote(listed)?.quote.quote_id, "awarded");
+});
+
+test("an awarded quote that fails its check is not re-sent, and no other quote takes its place", () => {
+  const failing = { ...quote("awarded", "50010", "pay_1"), awarded: true, problem: "the quote's signature does not verify" };
+  assert.equal(chooseQuote([quote("cheaper", "50005"), failing]), undefined);
 });

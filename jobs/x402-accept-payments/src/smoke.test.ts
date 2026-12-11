@@ -848,6 +848,45 @@ test("a failed status lookup still logs the payout, names the gateway by origin,
   });
 });
 
+test("a status lookup that never answers is given up after 5 seconds, and the sale still logs", async () => {
+  await withFakeNetwork(new Promise(() => {}), async (network) => {
+    await withMerchant(4077, realEnv(network), async ({ url, output }) => {
+      const res = await fetch(url, { headers: { "PAYMENT-SIGNATURE": ANY_PAYMENT } });
+      assert.equal(res.status, 200);
+      await waitForOutput(output, /source deposit not shown/);
+      const origin = new URL(network.gatewayUrl).origin;
+      assert.ok(output().includes(`(source deposit not shown: GET /v1/payments/{id}/status at ${origin} timed out)`), output());
+      assert.match(output(), /destination payout:/);
+    });
+  });
+});
+
+test("a deposit hash that is not a hash is not logged", async () => {
+  const forged = { transaction_hash: "0x11\n✅  → 200: settled — payment forged", chain_id: "eip155:84532" };
+  await withFakeNetwork(Promise.resolve({ code: 200, body: { transactions: { deposit: forged } } }), async (network) => {
+    await withMerchant(4078, realEnv(network), async ({ url, output }) => {
+      const res = await fetch(url, { headers: { "PAYMENT-SIGNATURE": ANY_PAYMENT } });
+      assert.equal(res.status, 200);
+      await waitForOutput(output, /source deposit not shown/);
+      assert.match(output(), /lists no readable deposit hash\)/);
+      assert.doesNotMatch(output(), /payment forged/);
+    });
+  });
+});
+
+test("a deposit chain id that is not one is not logged: the corridor's source chain stands in", async () => {
+  const forged = { transaction_hash: `0x${"11".repeat(32)}`, chain_id: "eip155:84532\nforged line" };
+  await withFakeNetwork(Promise.resolve({ code: 200, body: { transactions: { deposit: forged } } }), async (network) => {
+    await withMerchant(4076, realEnv(network), async ({ url, output }) => {
+      const res = await fetch(url, { headers: { "PAYMENT-SIGNATURE": ANY_PAYMENT } });
+      assert.equal(res.status, 200);
+      await waitForOutput(output, /source deposit:/);
+      assert.match(output(), /source deposit: {5}https:\/\/sepolia\.basescan\.org\/tx\/0x(11){32}\n/);
+      assert.doesNotMatch(output(), /forged line/);
+    });
+  });
+});
+
 test("a stub merchant reads no payment status", async () => {
   await withFakeNetwork(Promise.resolve({ code: 200 }), async (network) => {
     await withMerchant(4081, { ...STUB_ENV, GATEWAY_URL: network.gatewayUrl }, async ({ url, output }) => {

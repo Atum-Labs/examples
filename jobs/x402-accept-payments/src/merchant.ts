@@ -501,6 +501,9 @@ const facilitator: Facilitator = USE_STUB_FACILITATOR ? stubFacilitator() : http
 // its chain. The source deposit is not on it, so the merchant reads it from the payment's
 // status on the gateway, a public route keyed by the payment id.
 const STATUS_LOOKUP_TIMEOUT_MS = 5000;
+// What is logged from the answer must be a hash and a CAIP-2 chain id, not text that forges log lines.
+const TX_HASH = /^(0x)?[0-9A-Za-z]{16,128}$/;
+const CHAIN_ID = /^[-a-z0-9]{3,8}:[-_a-zA-Z0-9]{1,32}$/;
 
 async function sourceDepositOf(
   paymentId: string,
@@ -522,8 +525,9 @@ async function sourceDepositOf(
   const deposit = (body as { transactions?: { deposit?: { transaction_hash?: unknown; chain_id?: unknown } } })
     ?.transactions?.deposit;
   if (typeof deposit?.transaction_hash !== "string") return { unavailable: `${lookup} lists no deposit` };
+  if (!TX_HASH.test(deposit.transaction_hash)) return { unavailable: `${lookup} lists no readable deposit hash` };
   return {
-    network: typeof deposit.chain_id === "string" ? deposit.chain_id : undefined,
+    network: typeof deposit.chain_id === "string" && CHAIN_ID.test(deposit.chain_id) ? deposit.chain_id : undefined,
     hash: deposit.transaction_hash,
   };
 }
@@ -734,7 +738,8 @@ function buildApp(requirements: PaymentRequirements): express.Express {
     }
 
     res.json(RESOURCE_BODY);
-    void logSale(settled, paymentId);
+    // logSale handles its own failures; the catch keeps a later slip from stopping the merchant.
+    logSale(settled, paymentId).catch(() => console.log("   (sale log failed)"));
   });
 
   return app;

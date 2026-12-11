@@ -715,7 +715,9 @@ test("a stub session run says every gateway call carried the token", async () =>
 const QUOTE = "src/quote.ts";
 const runQuote = (env: Record<string, string>) => runClient(env, QUOTE);
 
-// A run against a stub started here, as a client of a real gateway: it checks every signature.
+// A run against a stub started here, as a client of a real gateway: it checks every signature. The
+// stub's quotes carry none, since the SDK has no quote signer to make one with, so these runs prove
+// that an unsigned quote is never awarded; a quote that verifies is awarded only in a funded run.
 function realRunAgainst(gatewayUrl: string) {
   return {
     USE_STUB_GATEWAY: "false",
@@ -748,17 +750,19 @@ test("quote's stub output: every quote listed, the cheaper awarded, then complet
 
 // Against a real gateway the settler's signature is checked before anything is signed. The stub's
 // quotes come from no settler, so a run that checks them must list them and award none. Its quote
-// request answers while still collecting, so this also covers reading the quotes at the deadline.
+// request answers while still collecting, and its first read after the deadline is still open with
+// one quote, so this also covers reading the quotes again until bidding has closed.
 test("on a real gateway every quote's signature is checked: unsigned quotes are listed, never awarded", async () => {
   const stub = await startStubGateway({ quotesCollecting: true });
   try {
     const result = await runQuote(realRunAgainst(stub.url));
     assert.equal(result.exitCode, 1, result.output);
-    assert.match(result.output, /💬  2 quotes \(qr_stub_0+\)/, "the quotes are read once collection is over");
+    assert.match(result.output, /💬  2 quotes \(qr_stub_0+\)/, "the quotes are read once bidding has closed");
     assert.equal(result.output.match(/✗ the quote's signature does not verify/g)?.length, 2, result.output);
-    assert.match(result.output, /no quote of qr_stub_0+ can be awarded, so nothing was signed/);
+    assert.match(result.output, /no quote of qr_stub_0+ can be awarded, so no deposit was signed/);
     assert.doesNotMatch(result.output, /Awarding/);
-    assert.ok(stub.calls().some((c) => c.call === "GET /v1/payments/quote-requests/qr_stub_0000000000000000"));
+    const reads = stub.calls().filter((c) => c.call === "GET /v1/payments/quote-requests/qr_stub_0000000000000000");
+    assert.equal(reads.length, 2, "read again while bidding was still open");
     assert.deepEqual(stub.awards(), [], "no award was sent");
   } finally {
     await stub.close();
@@ -777,17 +781,18 @@ test("a quote above MAX_SOURCE_AMOUNT is listed but never awarded", async () => 
   const noneWithin = await runQuote({ ...STUB_ENV, PRIVATE_KEY: randomPrivateKey(), ...amounts, MAX_SOURCE_AMOUNT: "50004" });
   assert.equal(noneWithin.exitCode, 1, noneWithin.output);
   assert.equal(noneWithin.output.match(/✗ above MAX_SOURCE_AMOUNT/g)?.length, 2, noneWithin.output);
-  assert.match(noneWithin.output, /nothing was signed/);
+  assert.match(noneWithin.output, /no deposit was signed/);
   assert.doesNotMatch(noneWithin.output, /Awarding|Status:/);
 });
 
-// A run that stopped after its award collects that award when re-run: it re-opens the same quote
-// request, finds the awarded quote and re-sends the same award, which hands back the payment. Which
-// quote is chosen is tested in quotes.test.ts. The first award is made here with the SDK, as a
-// first run would have made it: a run of the example against this stub as a real gateway awards
-// nothing, since the stub's quotes carry no settler signature.
-test("resuming under REQUEST_ID collects the quote already awarded, not a second one", async () => {
-  const stub = await startStubGateway({ pendingAttempts: 1 });
+// A re-run finds the quote an earlier run awarded and checks it like any other quote: a re-sent
+// award signs the deposit again. The first award is made here with the SDK, as a first run would
+// have made it, of the pricier quote. The stub's quotes carry no settler signature, so the awarded
+// one fails its check: the re-run must then stop, never award the cheaper quote instead. Both
+// quotes are past their award deadline, which a re-sent award no longer has to meet. Re-sending an
+// awarded quote that passes is tested in quotes.test.ts and by a funded run.
+test("resuming under REQUEST_ID checks the quote already awarded and never awards a second one", async () => {
+  const stub = await startStubGateway({ quoteAwardDeadlineMs: -1000 });
   try {
     const env = { ...realRunAgainst(stub.url), REQUEST_ID: `pmt_resume_${randomBytes(6).toString("hex")}` };
     const depositor = new ethers.Wallet(env.PRIVATE_KEY).address;
@@ -806,40 +811,75 @@ test("resuming under REQUEST_ID collects the quote already awarded, not a second
     const quotes = "quotes" in opened ? (opened.quotes ?? []) : [];
     const pricier = quotes.find((q) => q.fulfillment_quote.source_amount === "50010");
     assert.ok(pricier, "expected the stub's 50010 quote");
+    // Awarded while it was still open: the SDK refuses a quote past its award deadline.
+    const stillOpen = { ...pricier.fulfillment_quote, award_deadline: new Date(Date.now() + 30_000).toISOString() };
     await client.awardQuote({
       requestId: `award-${env.REQUEST_ID}`,
       quoteRequestId: opened.quote_request_id,
       quoteRequest,
-      quote: pricier,
+      quote: { ...pricier, fulfillment_quote: stillOpen },
       depositorSigner: createSenderSigner(assetChainId(sourceAsset), { provider: "raw", privateKey: env.PRIVATE_KEY }),
     });
 
     const resumed = await runQuote(env);
-    assert.equal(resumed.exitCode, 0, resumed.output);
-    assert.match(resumed.output, /0\.05001 USDC from settler 0x0+a1  ·  awarded, payment pay_stub_0+/);
-    assert.match(resumed.output, /🏆  Awarding 0\.05001 USDC from settler 0x0+a1/);
-    assert.match(resumed.output, /handed back existing payment .* — nothing additional was charged/);
-    assert.match(resumed.output, /Status: completed/);
-    const awards = stub.awards();
-    assert.equal(awards.length, 2, "the first award and its re-send");
+    assert.equal(resumed.exitCode, 1, resumed.output);
+    assert.match(
+      resumed.output,
+      /0\.05001 USDC from settler 0x0+a1  ·  awarded, payment pay_stub_0+  ·  ✗ the quote's signature does not verify/,
+    );
+    assert.match(resumed.output, /0\.050005 USDC from settler 0x0+a2  ·  ✗ award deadline passed/);
+    assert.match(resumed.output, /qr_stub_0+ is awarded \(payment pay_stub_0+\) to a quote that fails the check above/);
+    assert.doesNotMatch(resumed.output, /Awarding/);
     assert.deepEqual(
-      awards.map((a) => [a.request_id, a.quote_id]),
-      [
-        [`award-${env.REQUEST_ID}`, pricier.quote_id],
-        [`award-${env.REQUEST_ID}`, pricier.quote_id],
-      ],
-      "the re-run re-sends the same award, never the cheaper quote",
+      stub.awards().map((a) => [a.request_id, a.quote_id]),
+      [[`award-${env.REQUEST_ID}`, pricier.quote_id]],
+      "only the first award: the re-run awards neither quote",
     );
   } finally {
     await stub.close();
   }
 });
 
-test("a still-settling award is collected by waiting", async () => {
-  const result = await runQuote({ ...STUB_ENV, PRIVATE_KEY: randomPrivateKey(), STUB_PENDING_ATTEMPTS: "2" });
-  assert.equal(result.exitCode, 0, result.output);
-  assert.match(result.output, /still settling/);
-  assert.match(result.output, /Status: completed/);
+// Only a re-run can find an award. A new quote request whose quote says it is awarded is not
+// trusted as this payer's award: that quote is checked and chosen like any other.
+test("on a new quote request, a quote marked awarded is not taken for this payer's award", async () => {
+  const stub = await startStubGateway({ forgeAward: true });
+  try {
+    const result = await runQuote(realRunAgainst(stub.url));
+    assert.equal(result.exitCode, 1, result.output);
+    assert.doesNotMatch(result.output, /awarded, payment/);
+    assert.match(result.output, /no quote of qr_stub_0+ can be awarded, so no deposit was signed/);
+    assert.deepEqual(stub.awards(), [], "no award was sent");
+  } finally {
+    await stub.close();
+  }
+});
+
+test("quotes past their award deadline are listed, never awarded", async () => {
+  const stub = await startStubGateway({ quoteAwardDeadlineMs: -1000 });
+  try {
+    const result = await runQuote(realRunAgainst(stub.url));
+    assert.equal(result.exitCode, 1, result.output);
+    assert.equal(result.output.match(/✗ award deadline passed/g)?.length, 2, result.output);
+    assert.deepEqual(stub.awards(), [], "no award was sent");
+  } finally {
+    await stub.close();
+  }
+});
+
+test("when no settler quotes, the run shows the gateway's reason and awards nothing", async () => {
+  const stub = await startStubGateway({ quoteSourceAmounts: [] });
+  try {
+    // A gateway URL can carry a credential: output names its origin only.
+    const result = await runQuote(realRunAgainst(stub.url.replace("http://", "http://user:s3cret@")));
+    assert.equal(result.exitCode, 1, result.output);
+    assert.match(result.output, /no settler quoted \(qr_stub_0+: NO_SETTLER_FOR_CORRIDOR\)/);
+    assert.match(result.output, /📡  Requesting quotes via http:\/\/127\.0\.0\.1:\d+\n/);
+    assert.doesNotMatch(result.output, /s3cret/);
+    assert.deepEqual(stub.awards(), [], "no award was sent");
+  } finally {
+    await stub.close();
+  }
 });
 
 test("an award that settles as failed surfaces as terminal", async () => {
