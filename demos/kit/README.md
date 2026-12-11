@@ -2,7 +2,7 @@
 
 The parts every demo stack shares. A demo picks an agent, a wallet and a merchant protocol; the kit runs the purchase between them. It requests a transfer authorization from Atum, pays the merchant with it, keeps a run record that a cut-off purchase resumes from without paying twice, and tells the agent its next step.
 
-A second stack (a shell skill paying from a raw key file) is built in the tests, in [`test/second-stack.test.mjs`](test/second-stack.test.mjs), and pays end to end against local stubs.
+[`x402-pay-with-standard-scheme`](../x402-pay-with-standard-scheme) is built from it. A second stack (a shell skill paying from a raw key file) is built in the tests, in [`test/second-stack.test.mjs`](test/second-stack.test.mjs), and pays end to end against local stubs.
 
 > Demo code, not a supported client. The payment itself is a [job](../../jobs): the kit imports it rather than copying it.
 
@@ -13,10 +13,11 @@ A second stack (a shell skill paying from a raw key file) is built in the tests,
 | `atum/` | The purchase flow (`purchase.mjs`): quote, prepare, sign, submit, wait for the transfer authorization, and resume. `atum-gateway.mjs` talks to the Payment Gateway. `deposit-check.mjs` holds the checks a wallet runs on a deposit before it signs. |
 | `merchants/x402-standard-scheme/` | The merchant adapter for x402 merchants on the standard scheme (`exact`), built on the job [`x402-make-payments-standard-scheme`](../../jobs/x402-make-payments-standard-scheme). |
 | `wallets/privy/` | A Privy server wallet: the signer, the Privy policy that limits it, and the wallet admin's commands. |
-| `wallets/wallet-state.mjs` | What every wallet admin reads and reports: the token balance, the Permit2 allowance, gas, contract code, and refunds waiting. |
 | `wallets/raw-key/` | A raw private key in a file, kept outside the app folder. |
+| `wallets/wallet-state.mjs` | What every wallet admin reads and reports: the token balance, the Permit2 allowance, gas, contract code, and refunds waiting. |
 | `runs/` | Run records, locks and heartbeats (`run-record.mjs`), and the rules that read a record into the agent's next step (`run-rules.mjs`). |
 | `agent/` | The one command an agent skill runs (`skill-command.mjs`): `balance`, `preview`, `buy`, `resume` and `status`, each ending on one `next:` line. |
+| `agents/muse/` | The Muse install: the archive and the messages that install a skill in Muse's sandbox. |
 | `refunds/` | Submits the refund of a deposit whose transfer authorization was never used. |
 | `text.mjs` | Amounts, explorer links, and merchant text made safe to print. |
 
