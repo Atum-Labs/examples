@@ -499,9 +499,10 @@ const facilitator: Facilitator = USE_STUB_FACILITATOR ? stubFacilitator() : http
 
 // A settled /settle names the destination payout: `transaction` is its hash and `network`
 // its chain. The source deposit is not on it, so the merchant reads it from the payment's
-// status on the gateway, a public route keyed by the payment id.
+// status on the gateway, keyed by the payment id.
 const STATUS_LOOKUP_TIMEOUT_MS = 5000;
-// What is logged from the answer must be a hash and a CAIP-2 chain id, not text that forges log lines.
+// The deposit's hash and chain id come from the gateway's status answer: logged only as a hash and
+// a CAIP-2 chain id, never as text that forges log lines.
 const TX_HASH = /^(0x)?[0-9A-Za-z]{16,128}$/;
 const CHAIN_ID = /^[-a-z0-9]{3,8}:[-_a-zA-Z0-9]{1,32}$/;
 

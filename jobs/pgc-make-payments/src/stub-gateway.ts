@@ -57,8 +57,13 @@ export interface StubGatewayOptions {
   quotesCollecting?: boolean;
   /** How long each quote stays awardable, in ms from when it is made; negative for already lapsed. Default: 30000. */
   quoteAwardDeadlineMs?: number;
-  /** A new quote request answers with its first quote marked awarded, as no honest gateway would. Default: false. */
-  forgeAward?: boolean;
+  /**
+   * Answer every POST /v1/payments with this error instead, after recording it: e.g. a 500 whose
+   * body names the payment that exists. Default: none.
+   */
+  failSubmitsWith?: { status: number; body: Record<string, unknown> };
+  /** The first N GET /v1/payments/{id}/status answer a 503 instead. Default: 0. */
+  failedStatusReads?: number;
 }
 
 export interface StubGateway {
@@ -162,7 +167,7 @@ function stubQuotes(body: Record<string, unknown>, options: StubGatewayOptions):
   const [destination] = body.destination as { asset_identifier: string; account: string }[];
   return amounts.map((sourceAmount, i) => ({
     quote_id: `0x${createHash("sha256").update(`stub quote ${i} ${String(body.request_id)}`).digest("hex")}`,
-    awarded_payment_id: options.forgeAward && i === 0 ? STUB_PAYMENT_ID : null,
+    awarded_payment_id: null,
     fulfillment_quote: {
       version: "1.0",
       source_amount: sourceAmount,
@@ -196,6 +201,7 @@ export function startStubGateway(options: StubGatewayOptions = {}): Promise<Stub
   const calls: StubCall[] = [];
   const payments = new Map<string, { requestId: string; terms: string; statusChecks: number }>();
   const quoteRequests = new Map<string, StubQuoteRequest>();
+  let statusReadsFailed = 0;
 
   // Creates the payment a request id names, or answers with the one it already names. Submit and
   // award share it: an award creates a payment exactly as a submit does.
@@ -275,6 +281,10 @@ export function startStubGateway(options: StubGatewayOptions = {}): Promise<Stub
         const requestId = body.request_id ?? "(unnamed)";
         submitted.push(requestId);
         submittedRequests.push(body);
+        if (options.failSubmitsWith) {
+          send(res, options.failSubmitsWith.status, options.failSubmitsWith.body);
+          return;
+        }
         pay(res, requestId, economicsOf(body));
         return;
       }
@@ -302,9 +312,13 @@ export function startStubGateway(options: StubGatewayOptions = {}): Promise<Stub
         quoteRequests.set(batch.id, batch);
         const { quote_deadline, fulfillment_deadline } = batch.body;
         const collecting = !existing && options.quotesCollecting === true;
+        // As the gateway does: this answer lists each quote's id and body only; which quote is
+        // awarded shows on the status read.
+        const { quotes, ...status } = batchStatus(batch);
         send(res, 200, {
-          ...batchStatus(batch),
-          ...(collecting ? { status: "collecting", quotes: [] } : {}),
+          ...status,
+          quotes: collecting ? [] : quotes.map(({ quote_id, fulfillment_quote }) => ({ quote_id, fulfillment_quote })),
+          ...(collecting ? { status: "collecting" } : {}),
           idempotent_replay: Boolean(existing),
           quote_deadline,
           fulfillment_deadline,
@@ -353,6 +367,11 @@ export function startStubGateway(options: StubGatewayOptions = {}): Promise<Stub
       const statusMatch = url.pathname.match(/^\/v1\/payments\/([^/]+)\/status$/);
       if (method === "GET" && statusMatch) {
         const paymentId = decodeURIComponent(statusMatch[1]);
+        if (statusReadsFailed < (options.failedStatusReads ?? 0)) {
+          statusReadsFailed += 1;
+          send(res, 503, { code: "SERVICE_UNAVAILABLE", message: "stub: status read forced to fail" });
+          return;
+        }
         const payment = payments.get(paymentId);
         if (!payment) {
           send(res, 404, { code: "NOT_FOUND", message: `no payment ${paymentId}` });

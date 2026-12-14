@@ -10,11 +10,21 @@ import {
   type CreateQuoteRequest,
   type CreateQuoteRequestResponse,
   type PaymentGatewayClient,
+  type PaymentResponse,
 } from "@atumlabs/payment-gateway-client";
 import { verifyFulfillmentQuote } from "@atumlabs/payment-gateway-client/signing";
 import { assetName, detail, formatAmount, line } from "./display.js";
 import { cheapestFirst, chooseQuote, openedBody, sourceAmountOf } from "./quotes.js";
-import { announceRequest, openGateway, paymentCallError, reportOutcome, run, settings, signedByWallet } from "./setup.js";
+import {
+  announceRequest,
+  openGateway,
+  paymentCallError,
+  reportOutcome,
+  resumeCommand,
+  run,
+  settings,
+  signedByWallet,
+} from "./setup.js";
 
 // Ask settlers for quotes, see every one, award the cheapest that checks out, then collect the
 // payment exactly as `npm run pay` does. No payment is authorized until a quote is chosen.
@@ -22,7 +32,6 @@ import { announceRequest, openGateway, paymentCallError, reportOutcome, run, set
 const {
   useStubGateway,
   requestId,
-  resumeWith,
   privateKey,
   depositor,
   destinationAccount,
@@ -32,10 +41,6 @@ const {
   fulfillmentAmount,
   maxSourceAmount,
 } = settings;
-
-// The award's idempotency key. Awards share one namespace with POST /v1/payments, so it differs
-// from the request id `npm run pay` would send. A re-run under REQUEST_ID re-sends this same award.
-const awardRequestId = `award-${requestId}`;
 
 // The gateway closes bidding on its own clock, so the list can still be open just after the deadline.
 const CLOSING_READS = 10;
@@ -90,38 +95,24 @@ function describe(quote: AwardedQuote): string {
   return `${price} from settler ${String(quote.fulfillment_quote.settler_address)}`;
 }
 
-/**
- * Why a quote cannot be awarded (`problem`), or what was checked when it can (`checked`), and
- * whether an earlier run under this REQUEST_ID awarded it (`awarded`).
- */
-async function check(
-  quote: AwardedQuote,
-  now: number,
-  resumed: boolean,
-): Promise<{ problem?: string; checked?: string; awarded: boolean }> {
-  // Only a re-run finds an award: a new quote request has none. Re-sending that award hands back its
-  // payment, so it is checked like any other quote, except for the award deadline it already met.
-  const awarded = resumed && Boolean(quote.awarded_payment_id);
+/** Why a quote cannot be awarded (`problem`), or what was checked when it can (`checked`). */
+async function check(quote: AwardedQuote, now: number): Promise<{ problem?: string; checked?: string }> {
   const amount = sourceAmountOf(quote);
-  if (amount === undefined) return { awarded, problem: "no source amount" };
+  if (amount === undefined) return { problem: "no source amount" };
   // The gateway lists no quote above the cap, and the SDK signs none: checked here too, so such a
   // quote is skipped rather than failing the award.
-  if (amount > BigInt(maxSourceAmount)) return { awarded, problem: "above MAX_SOURCE_AMOUNT" };
-  if (!awarded && !(Date.parse(String(quote.fulfillment_quote.award_deadline)) > now)) {
-    return { awarded, problem: "award deadline passed" };
-  }
+  if (amount > BigInt(maxSourceAmount)) return { problem: "above MAX_SOURCE_AMOUNT" };
+  if (!(Date.parse(String(quote.fulfillment_quote.award_deadline)) > now)) return { problem: "award deadline passed" };
   // The stub gateway's quotes come from no settler, so they carry no signature to check.
-  if (useStubGateway) return { awarded, checked: "stub quote, signature not checked" };
+  if (useStubGateway) return { checked: "stub quote, signature not checked" };
   // The settler's signature over the quote, and the quote id as its hash. Which settlers to accept
   // is the payer's call: compare `signerDID` with an allowlist here, before anything is awarded.
   const verified = await verifyFulfillmentQuote(quote);
-  return verified.valid
-    ? { awarded, checked: `✓ signed by ${verified.signerDID}` }
-    : { awarded, problem: verified.reason };
+  return verified.valid ? { checked: `✓ signed by ${verified.signerDID}` } : { problem: verified.reason };
 }
 
 async function main(): Promise<void> {
-  const gateway = await openGateway("Payment Gateway client · quote");
+  const gateway = await openGateway("quote");
   const { client } = gateway;
 
   try {
@@ -163,27 +154,38 @@ async function main(): Promise<void> {
     // Every quote is shown, cheapest first, with why it can or cannot be awarded.
     const now = Date.now();
     const listed = cheapestFirst(
-      await Promise.all(bids.quotes.map(async (quote) => ({ quote, ...(await check(quote, now, resumed)) }))),
+      await Promise.all(bids.quotes.map(async (quote) => ({ quote, ...(await check(quote, now)) }))),
     );
     const count = `${bids.quotes.length} ${bids.quotes.length === 1 ? "quote" : "quotes"}`;
     line("💬", `${count} (${quoteRequestId}${bids.open ? ", bidding not closed yet" : ""})`);
-    for (const { quote, problem, checked, awarded } of listed) {
-      const award = awarded ? `awarded, payment ${quote.awarded_payment_id}  ·  ` : "";
-      detail(`${describe(quote)}  ·  ${award}${problem ? `✗ ${problem}` : checked}`);
+    for (const { quote, problem, checked } of listed) {
+      const status = quote.awarded_payment_id
+        ? `awarded, payment ${quote.awarded_payment_id}`
+        : problem
+          ? `✗ ${problem}`
+          : checked;
+      detail(`${describe(quote)}  ·  ${status}`);
+    }
+
+    // A re-run finds the quote an earlier run awarded. Its payment exists, so the run follows it:
+    // awarding another quote would be a second payment, and nothing needs signing again.
+    const awarded = bids.quotes.find((quote) => quote.awarded_payment_id);
+    if (awarded) {
+      line("🏆", `Already awarded: ${describe(awarded)}`);
+      // Handed over as pending: the wait reads its status, as it does after a submit.
+      const existing = { payment_id: String(awarded.awarded_payment_id), status: "pending", idempotent_replay: true };
+      await reportOutcome(gateway, existing as PaymentResponse);
+      return;
     }
 
     const chosen = chooseQuote(listed)?.quote;
     if (!chosen) {
-      const awarded = listed.find((l) => l.awarded);
       throw new Error(
-        awarded
-          ? `${quoteRequestId} is awarded (payment ${awarded.quote.awarded_payment_id}) to a quote that fails the ` +
-              `check above, so this run signed no deposit.`
-          : resumed
-            ? `no quote of ${quoteRequestId} is awarded or can be awarded, so this run signed no deposit. ` +
-                `If an earlier run's award timed out, re-run under ${resumeWith} to collect it; ` +
-                `a run without REQUEST_ID asks for new quotes.`
-            : `no quote of ${quoteRequestId} can be awarded, so no deposit was signed. A new run asks for new quotes.`,
+        resumed
+          ? `no quote of ${quoteRequestId} is awarded or can be awarded, so this run signed no deposit. ` +
+              `If an earlier run's award timed out, re-run under ${resumeCommand()} to collect it; ` +
+              `a run without REQUEST_ID asks for new quotes.`
+          : `no quote of ${quoteRequestId} can be awarded, so no deposit was signed. A new run asks for new quotes.`,
       );
     }
     line("🏆", `Awarding ${describe(chosen)}`);
@@ -194,20 +196,23 @@ async function main(): Promise<void> {
       privateKey,
       pinnedAddress: depositor,
     });
-    let awarded;
+    // The award's idempotency key is the request id itself, the one `npm run pay` submits under, so
+    // one id is one payment whichever script makes it: both sign the same deposit nonce, so at most
+    // one deposit can land, and with the same session setting the gateway refuses the other script.
+    let result;
     try {
-      awarded = await client.awardQuote({
-        requestId: awardRequestId,
+      result = await client.awardQuote({
+        requestId,
         quoteRequestId,
         quoteRequest,
         quote: chosen,
         depositorSigner,
       });
     } catch (error) {
-      throw paymentCallError(error, "award", awardRequestId);
+      throw paymentCallError(error, "award");
     }
 
-    await reportOutcome(gateway, awarded.response);
+    await reportOutcome(gateway, result.response);
   } finally {
     await gateway.close();
   }

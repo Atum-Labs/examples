@@ -81,11 +81,11 @@ if (USE_SESSION_TOKEN && !USE_STUB_GATEWAY && !CREDENTIAL_FILE) {
   process.exit(1);
 }
 
-// A session run signs the payment request with the EVM wallet in PRIVATE_KEY, so it pays from an
-// EVM chain. Checked here, with the other settings, before any call to the gateway or to auth.
+// A session run signs its request (the payment request, or the quote request) with the EVM wallet
+// in PRIVATE_KEY, so it pays from an EVM chain. Checked here, with the other settings, before any call to the gateway or to auth.
 if (USE_SESSION_TOKEN && !/^eip155:[0-9]+$/.test(SOURCE_NETWORK)) {
   console.error(
-    "Error: USE_SESSION_TOKEN=true signs the payment request with the EVM wallet in PRIVATE_KEY, " +
+    "Error: USE_SESSION_TOKEN=true signs the request with the EVM wallet in PRIVATE_KEY, " +
       `so SOURCE_NETWORK must be an eip155 chain, got "${SOURCE_NETWORK}".`,
   );
   process.exit(1);
@@ -118,10 +118,11 @@ if (!/^[1-9][0-9]*$/.test(MAX_SOURCE_AMOUNT)) {
 
 const privateKey = PRIVATE_KEY || ethers.Wallet.createRandom().privateKey;
 
-// Names the payment this run is submitting. The SDK requires it — it seeds the
-// on-chain deposit nonce and is the idempotency key the gateway dedups on — and
-// will not invent one, because a generated fallback would look reusable while
-// making every retry a second payment.
+// Names the payment this run makes, through `npm run pay` or `npm run quote`. The
+// SDK requires it — it seeds the on-chain deposit nonce and is the idempotency key
+// the gateway dedups on — and will not invent one, because a generated fallback
+// would look reusable while making every retry a second payment. Both scripts use
+// it as is, so one id is one payment whichever script made it.
 //
 // This identifies ONE PAYMENT, not an order. An order can outlive several
 // payments: if a payment fails terminally its identifier is spent for good, and
@@ -129,17 +130,27 @@ const privateKey = PRIVATE_KEY || ethers.Wallet.createRandom().privateKey;
 // derives this from both — e.g. `${order.id}-${order.paymentAttempts}`.
 //
 // A fresh id per run is the safe default. Set REQUEST_ID to resume one that was
-// interrupted while it was still settling:
+// interrupted while it was still settling, with the script that started it:
 //
 //   REQUEST_ID=<the printed id> npm run pay
 //
 // Don't put REQUEST_ID in .env: a value left set there would make every run
 // re-attempt the same payment.
 const requestId = REQUEST_ID || `pmt_${randomBytes(10).toString("hex")}`;
-// The command that resumes this payment. The gateway counts a signed request's signer as part
-// of the payment's identity, beside its request id, so a payment started in session mode is the
-// same payment only when it is resumed in session mode: the command carries the setting.
-const resumeWith = `${USE_SESSION_TOKEN ? "USE_SESSION_TOKEN=true " : ""}REQUEST_ID=${requestId}`;
+
+/** The npm script a run is: `pay` submits a payment, `quote` awards a quote. */
+export type Script = "pay" | "quote";
+let script: Script = "pay";
+
+/**
+ * The command that resumes this run's payment. The gateway counts a signed request's signer as
+ * part of the payment's identity, beside its request id, so a payment started in session mode is
+ * the same payment only when it is resumed in session mode: the command carries the setting, and
+ * the script that started it.
+ */
+export function resumeCommand(): string {
+  return `${USE_SESSION_TOKEN ? "USE_SESSION_TOKEN=true " : ""}REQUEST_ID=${requestId} npm run ${script}`;
+}
 
 const wallet = new ethers.Wallet(privateKey);
 
@@ -152,15 +163,12 @@ export const settings = {
   destinationAccount: ADDRESS_RE.test(RAW_DEST_ADDRESS)
     ? RAW_DEST_ADDRESS
     : "0x000000000000000000000000000000000000dEaD",
-  sourceNetwork: SOURCE_NETWORK,
   /** The source token's address, as SOURCE_ASSET names it. */
   sourceToken: SOURCE_ASSET,
   sourceAsset: `${SOURCE_NETWORK}/erc20:${SOURCE_ASSET}`,
   destinationAsset: `${DEST_NETWORK}/erc20:${DEST_ASSET}`,
   fulfillmentAmount: FULFILLMENT_AMOUNT,
   maxSourceAmount: MAX_SOURCE_AMOUNT,
-  /** The settings that resume this run's request, e.g. `REQUEST_ID=pmt_…`. */
-  resumeWith,
 } as const;
 
 /** A gateway client ready to pay: the source approved and the session, if any, started. */
@@ -240,15 +248,15 @@ function sessionTokens(stubAuth: StubAuth | undefined) {
 }
 
 /**
- * Signs the payment request as a document, by the wallet the session is for: a Data Integrity
- * proof whose verificationMethod is the wallet's did:pkh on the source chain.
+ * Signs a payment or quote request as a document, by the wallet the session is for: a Data
+ * Integrity proof whose verificationMethod is the wallet's did:pkh on the source chain.
  *
  * A session names a wallet, not a payment. The gateway ties the two together through the
  * request's signer, the wallet its proof recovers to, which must be the session's. An unsigned
  * request has no signer, so nothing ties it to the session.
  *
- * The proof covers sender_auth's signatures, so it is made after them, over the request as it is
- * sent: a member changed afterwards would no longer verify.
+ * The proof covers the request as it is sent, so it is made last: on a payment request, after
+ * sender_auth's signatures. A member changed afterwards would no longer verify.
  */
 export async function signedByWallet<R extends DeclarationRequest>(request: R): Promise<R> {
   // SOURCE_NETWORK is an eip155 chain here: a session run checks it at startup.
@@ -260,10 +268,14 @@ export async function signedByWallet<R extends DeclarationRequest>(request: R): 
  * Print the run's banner, start the stub gateway on a stub run, approve the source token when
  * RPC_URL is set, and start the session when USE_SESSION_TOKEN is on.
  *
- * @param product - the banner's product name, e.g. `Payment Gateway client`
+ * @param run - the npm script this run is, named in its banner and its resume command
  */
-export async function openGateway(product: string): Promise<Gateway> {
-  banner(product, USE_STUB_GATEWAY ? "stub  ·  no funds" : "real settlement");
+export async function openGateway(run: Script): Promise<Gateway> {
+  script = run;
+  banner(
+    run === "pay" ? "Payment Gateway client" : "Payment Gateway client · quote",
+    USE_STUB_GATEWAY ? "stub  ·  no funds" : "real settlement",
+  );
 
   if (!PRIVATE_KEY) {
     line("🔑", `No PRIVATE_KEY set — signing this stub run with a throwaway key (${settings.depositor}).`);
@@ -284,8 +296,7 @@ export async function openGateway(product: string): Promise<Gateway> {
       ? await startStubAuth({ refuse: process.env.STUB_AUTH_REFUSE === "true" })
       : undefined;
   const session = USE_SESSION_TOKEN ? sessionTokens(stubAuth) : undefined;
-  // The session is asked for on every call, so prepare, submit and each status check send the
-  // current token: as `Authorization: DPoP` with a fresh proof when it is bound to the session's
+  // The session is asked for on every call, so every gateway call sends the current token: as `Authorization: DPoP` with a fresh proof when it is bound to the session's
   // key, as `Bearer` when it is not, and not at all when none can be had.
   const client = new PaymentGatewayClient({
     BASE: url,
@@ -348,23 +359,34 @@ function originOf(url: string): string {
  * a new one.
  *
  * @param action - the call that threw: `submit`, `quote request` or `award`
- * @param id - the request id the call sent, when it is not this run's own
  */
-export function paymentCallError(error: unknown, action: string, id: string = requestId): Error {
+export function paymentCallError(error: unknown, action: string): Error {
   // A quote request creates no payment; a submit or an award does.
   const what = action === "quote request" ? "quote request" : "payment";
   if (isGatewayTimeoutError(error)) {
     return new Error(
       `${action} timed out; the ${what} may still have been ${what === "payment" ? "accepted" : "opened"}. ` +
-        `Re-run under ${resumeWith} to ${what === "payment" ? "collect it" : "read its quotes"}.`,
+        `Re-run under ${resumeCommand()} to ${what === "payment" ? "collect it" : "read its quotes"}.`,
       { cause: error },
     );
   }
   const gwError = getErrorResponse(error);
   if (gwError?.code === "IDEMPOTENCY_TERMS_MISMATCH") {
+    // Both scripts pay under the bare request id, so the other one may have made that payment.
+    const otherScript = script === "pay" ? "quote" : "pay";
+    const other = what === "payment" ? ` If \`npm run ${otherScript}\` started it, resume it with that script.` : "";
     return new Error(
-      `request id ${id} already identifies a ${what} with different economics. ` +
+      `request id ${requestId} already identifies a ${what} with different economics.${other} ` +
         `Re-submitting cannot amend that ${what}; a genuinely different one needs a new id.`,
+      { cause: error },
+    );
+  }
+  // An error that names a payment says that payment exists, settling or already failed: a re-run
+  // reads its outcome.
+  if (gwError?.payment_id && what === "payment") {
+    return new Error(
+      `${action} answered ${gwError.code} (${gwError.message}), but payment ${gwError.payment_id} exists. ` +
+        `Re-run under ${resumeCommand()} to read its outcome.`,
       { cause: error },
     );
   }
@@ -440,7 +462,7 @@ export async function reportOutcome(gateway: Gateway, submitted: PaymentResponse
     // becomes completed; exit 5 says so, as send-payment does, without reporting a failure.
     console.log(
       `Payment ${submitted.payment_id} is paid on chain but not yet final. Check it with ` +
-        `\`npx payment-status ${submitted.payment_id}\`, or re-run with ${resumeWith} to wait again.`,
+        `\`npx payment-status ${submitted.payment_id}\`, or re-run with ${resumeCommand()} to wait again.`,
     );
     process.exitCode = 5;
   }

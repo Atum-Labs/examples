@@ -47,13 +47,7 @@ export function cheapestFirst<T extends { quote: AwardedQuote }>(listed: T[]): T
   });
 }
 
-/**
- * The quote to award: the one already `awarded`, if any, and only when it has no `problem`, since
- * awarding another would be a second payment; otherwise the first with no `problem`. Pass the
- * quotes cheapest first.
- */
-export function chooseQuote<T extends { problem?: string; awarded?: boolean }>(listed: T[]): T | undefined {
-  const awarded = listed.find((l) => l.awarded);
-  if (awarded) return awarded.problem ? undefined : awarded;
+/** The quote to award: the first with no `problem`. Pass the quotes cheapest first. */
+export function chooseQuote<T extends { problem?: string }>(listed: T[]): T | undefined {
   return listed.find((l) => !l.problem);
 }

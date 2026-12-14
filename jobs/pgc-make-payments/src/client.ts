@@ -19,7 +19,7 @@ const {
 } = settings;
 
 async function main(): Promise<void> {
-  const gateway = await openGateway("Payment Gateway client");
+  const gateway = await openGateway("pay");
   const { client } = gateway;
 
   try {

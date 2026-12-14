@@ -155,15 +155,17 @@ Status: completed
 
 The stub's quotes come from no settler, so they carry no signature, and the stub run does not check one. Against a real gateway a quote line shows `✓ signed by did:pkh:…` with the settler's DID, or `✗` and the reason the quote is skipped.
 
-**Choosing settlers.** A valid signature says only that some key signed the quote. To award only settlers you trust, compare `signerDID` with your own list where `check` in [`src/quote.ts`](src/quote.ts) verifies the signature. Every quote goes through it, a quote already awarded included:
+**Choosing settlers.** A valid signature says only that some key signed the quote. To award only settlers you trust, add your own list to [`src/quote.ts`](src/quote.ts) and compare `signerDID` with it in `check`, right after the signature is verified:
 
 ```ts
+// beside the other settings, at the top of the file
 const trustedSettlers = new Set(["did:pkh:eip155:84532:0xYourTrustedSettler"]);
-const verified = await verifyFulfillmentQuote(quote);
-if (!verified.valid || !trustedSettlers.has(verified.signerDID!)) return { problem: "settler not trusted" };
+
+// in check, after `const verified = await verifyFulfillmentQuote(quote);`
+if (verified.valid && !trustedSettlers.has(verified.signerDID ?? "")) return { problem: "settler not trusted" };
 ```
 
-**Resuming.** The award's idempotency key is `award-` plus the printed request id: awards share one id namespace with `POST /v1/payments`, so it must differ from the quote request's id. If a run stops after its award, re-run it with the same id, for example `REQUEST_ID=pmt_f45bb75a9adc49258f64 npm run quote`. It re-opens the same quote request, finds the quote it awarded, checks it as it checks every quote (except for the award deadline, which that award already met), and re-sends the same award, which returns that payment. It never awards a second quote: if the awarded quote fails its check, the run stops. A quote request whose quotes all passed their award deadline cannot be awarded; a run without `REQUEST_ID` asks for new quotes.
+**Resuming.** The award uses the printed request id as its own: one request id is one payment, whether `npm run pay` or `npm run quote` made it, and both sign the same deposit nonce, so at most one deposit can land. If a run stops after its award, re-run it under the request id it printed, for example `REQUEST_ID=pmt_f45bb75a9adc49258f64 npm run quote`, with `USE_SESSION_TOKEN=true` in front if the run had it. The re-run re-opens the same quote request, finds the quote it awarded, and follows that quote's payment to its outcome: it signs nothing and never awards a second quote. If the first run stopped before any award was recorded, the re-run awards as a first run does. Under the same `USE_SESSION_TOKEN` setting, a request id that the other script used is refused, and the run names the script to resume it with. A quote request whose quotes all passed their award deadline, with none awarded, cannot be awarded; a run without `REQUEST_ID` asks for new quotes.
 
 ## CLI copy-paste
 
