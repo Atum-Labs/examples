@@ -64,7 +64,14 @@ export async function collectPayment<T extends PaymentSnapshot>(
     return snapshot;
   };
 
-  const first = await observed();
+  // The payment exists by now: a failed first read must not read as a failed payment.
+  const first = await observed().catch((error: unknown) => {
+    throw new Error(
+      `the payment's status could not be read (${(error as Error).message}). It is not lost: ` +
+        `re-run this payment under the same request id to collect its outcome.`,
+      { cause: error },
+    );
+  });
   if (isTerminalStatus(first.status) || first.status === "refund_available") {
     return settleOrThrow(first);
   }
