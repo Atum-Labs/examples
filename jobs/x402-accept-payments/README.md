@@ -145,15 +145,15 @@ Two things to know when changing the corridor here:
 - `FULFILLMENT_AMOUNT` is in **atomic units for a 6-decimal token** and does not rescale itself, so a destination asset with different decimals needs a new value.
 - This `.env` corridor applies to the merchant you start with `npm run dev`. To repoint the **test suite**, export the same variables instead — see [Testing](#testing).
 
-The payer funds the payment (source token + gas) — see [`x402-make-payments`](../x402-make-payments). On a successful real settlement the merchant logs the settlement transaction:
+The payer funds the payment (source token + gas) — see [`x402-make-payments`](../x402-make-payments). On a successful real settlement the merchant logs the payment and both of its transactions. The facilitator's answer names the payment and the destination payout; the source deposit comes from the payment's status on the gateway (`GET /v1/payments/{id}/status`), which the merchant reads after it has served the resource, so the lookup never delays delivery:
 
 ```
 📡  Merchant listening on http://localhost:4020
 🛣️  0.05 pathUSD  ·  Base Sepolia USDC → Tempo (Moderato) pathUSD
 🎫  → 402: requesting payment
-⏳  → 402: still settling (payment pay_…)
+⏳  → 402: still settling (payment 0x…)
 🎫  → 402: requesting payment
-✅  → 200: settled — payment pay_…
+✅  → 200: settled — payment 0x…
    Destination  Tempo (Moderato) pathUSD — arrived
    destination payout: https://explore.testnet.tempo.xyz/tx/0x…
    source deposit:     https://sepolia.basescan.org/tx/0x…
