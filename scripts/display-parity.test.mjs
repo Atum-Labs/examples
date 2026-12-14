@@ -2,7 +2,8 @@
 /**
  * The display.ts copies match shared/display.ts by design (standalone packages).
  * A drift in one recording would make the others look like a different product.
- * The identity examples' shared files are held to the same rule.
+ * The PGC payers' copies of shared/pgc/ and the identity examples' shared files are
+ * held to the same rule.
  */
 
 import { test } from "node:test";
