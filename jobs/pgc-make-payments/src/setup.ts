@@ -3,6 +3,11 @@
  * SPDX-License-Identifier: MIT
  */
 
+// Shared by pgc-make-payments and pgc-make-payments-with-quote, so both pay the same way and one
+// request id is one payment whichever app made it. Each app is a standalone package and keeps its
+// own copy: edit shared/pgc/setup.ts at the repo root and run `npm run sync:shared`. CI fails if a
+// copy drifts.
+
 import "dotenv/config";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -118,11 +123,12 @@ if (!/^[1-9][0-9]*$/.test(MAX_SOURCE_AMOUNT)) {
 
 const privateKey = PRIVATE_KEY || ethers.Wallet.createRandom().privateKey;
 
-// Names the payment this run makes, through `npm run pay` or `npm run quote`. The
-// SDK requires it — it seeds the on-chain deposit nonce and is the idempotency key
-// the gateway dedups on — and will not invent one, because a generated fallback
-// would look reusable while making every retry a second payment. Both scripts use
-// it as is, so one id is one payment whichever script made it.
+// Names the payment this run makes, through `npm run pay` (pgc-make-payments) or
+// `npm run quote` (pgc-make-payments-with-quote). The SDK requires it — it seeds
+// the on-chain deposit nonce and is the idempotency key the gateway dedups on —
+// and will not invent one, because a generated fallback would look reusable while
+// making every retry a second payment. Both scripts use it as is, so one id is one
+// payment whichever script made it.
 //
 // This identifies ONE PAYMENT, not an order. An order can outlive several
 // payments: if a payment fails terminally its identifier is spent for good, and
@@ -141,6 +147,9 @@ const requestId = REQUEST_ID || `pmt_${randomBytes(10).toString("hex")}`;
 /** The npm script a run is: `pay` submits a payment, `quote` awards a quote. */
 export type Script = "pay" | "quote";
 let script: Script = "pay";
+
+/** The example app each script lives in. This file is the same in both. */
+const APP_OF: Record<Script, string> = { pay: "pgc-make-payments", quote: "pgc-make-payments-with-quote" };
 
 /**
  * The command that resumes this run's payment. The gateway counts a signed request's signer as
@@ -374,7 +383,10 @@ export function paymentCallError(error: unknown, action: string): Error {
   if (gwError?.code === "IDEMPOTENCY_TERMS_MISMATCH") {
     // Both scripts pay under the bare request id, so the other one may have made that payment.
     const otherScript = script === "pay" ? "quote" : "pay";
-    const other = what === "payment" ? ` If \`npm run ${otherScript}\` started it, resume it with that script.` : "";
+    const other =
+      what === "payment"
+        ? ` If \`npm run ${otherScript}\` in ${APP_OF[otherScript]} started it, resume it there.`
+        : "";
     return new Error(
       `request id ${requestId} already identifies a ${what} with different economics.${other} ` +
         `Re-submitting cannot amend that ${what}; a genuinely different one needs a new id.`,

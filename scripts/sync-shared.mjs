@@ -22,10 +22,17 @@ export const SHARED = {
     "jobs/x402-make-payments/src/display.ts",
     "jobs/x402-accept-payments/src/display.ts",
     "jobs/pgc-make-payments/src/display.ts",
+    "jobs/pgc-make-payments-with-quote/src/display.ts",
     "jobs/identity/show-for-each-payment/src/display.ts",
     "jobs/identity/show-for-session/src/display.ts",
     "demos/bring-your-own-credential/src/display.ts",
   ],
+  ...Object.fromEntries(
+    ["setup.ts", "purchase.ts", "stub-gateway.ts", "stub-auth.ts"].map((file) => [
+      `shared/pgc/${file}`,
+      [`jobs/pgc-make-payments/src/${file}`, `jobs/pgc-make-payments-with-quote/src/${file}`],
+    ]),
+  ),
 };
 
 /** Returns the copies that differ from their source; writes them unless `check` is set. */

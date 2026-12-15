@@ -55,15 +55,12 @@ const AMOUNT_VARS = ["FULFILLMENT_AMOUNT", "MAX_SOURCE_AMOUNT"] as const;
 // into a session run.
 const SESSION_VARS = ["USE_SESSION_TOKEN", "AUTH_URL", "CREDENTIAL_FILE", "STUB_AUTH_REFUSE"] as const;
 
-const QUOTE = "src/quote.ts";
-const runQuote = (env: Record<string, string>) => runClient(env, QUOTE);
-
-function runClient(env: Record<string, string>, script = "src/client.ts"): Promise<RunResult> {
+function runClient(env: Record<string, string>): Promise<RunResult> {
   const childEnv: NodeJS.ProcessEnv = { ...process.env, DOTENV_CONFIG_PATH: NO_DOTENV };
   for (const name of [...AMOUNT_VARS, ...SESSION_VARS]) delete childEnv[name];
   Object.assign(childEnv, env);
   return new Promise((resolve, reject) => {
-    const client = spawn(tsxBin(CLIENT_DIR), [script], {
+    const client = spawn(tsxBin(CLIENT_DIR), ["src/client.ts"], {
       cwd: CLIENT_DIR,
       env: childEnv,
     });
@@ -190,8 +187,8 @@ test("shows the payout while it is finalizing, then reports completed", async ()
 // that resumes it. The gateway counts a signed request's signer beside its request id, so a payment
 // started in session mode is the same payment only when it is resumed in session mode: the printed
 // command carries USE_SESSION_TOKEN=true exactly when the run had it, and the script that started it.
-for (const [script, session] of [["pay", false], ["pay", true], ["quote", false], ["quote", true]] as const) {
-  test(`a ${session ? "session" : "plain"} ${script} run that ends finalizing prints a resume command ${session ? "with" : "without"} USE_SESSION_TOKEN=true`, async () => {
+for (const session of [false, true]) {
+  test(`a ${session ? "session" : "plain"} pay run that ends finalizing prints a resume command ${session ? "with" : "without"} USE_SESSION_TOKEN=true`, async () => {
     const result = await runClient({
       ...STUB_ENV,
       PRIVATE_KEY: randomPrivateKey(),
@@ -199,14 +196,14 @@ for (const [script, session] of [["pay", false], ["pay", true], ["quote", false]
       STUB_FINALIZING_CHECKS: "1000",
       STUB_WAIT_BUDGET_MS: "200",
       ...(session ? { USE_SESSION_TOKEN: "true" } : {}),
-    }, script === "pay" ? undefined : QUOTE);
+    });
     assert.equal(result.exitCode, 5, `expected exit 5, paid but not yet final:\n${result.output}`);
     const hint = result.output.match(/re-run with (.+) to wait again/);
     assert.ok(hint, `expected the resume command:\n${result.output}`);
     if (session) {
-      assert.equal(hint[1].replace(/pmt_[0-9a-f]+/, "pmt_ID"), `USE_SESSION_TOKEN=true REQUEST_ID=pmt_ID npm run ${script}`);
+      assert.equal(hint[1].replace(/pmt_[0-9a-f]+/, "pmt_ID"), "USE_SESSION_TOKEN=true REQUEST_ID=pmt_ID npm run pay");
     } else {
-      assert.equal(hint[1].replace(/pmt_[0-9a-f]+/, "pmt_ID"), `REQUEST_ID=pmt_ID npm run ${script}`);
+      assert.equal(hint[1].replace(/pmt_[0-9a-f]+/, "pmt_ID"), "REQUEST_ID=pmt_ID npm run pay");
     }
   });
 }
@@ -714,14 +711,9 @@ test("a stub session run says every gateway call carried the token", async () =>
   assert.match(result.output, /(\d+) of \1 gateway calls carried the key-bound session token and a proof/);
 });
 
-// --- Quote flow (npm run quote) ---------------------------------------------------
-// The same setup and outcome as npm run pay; these cases cover what the quote flow adds: listing
-// the quotes, choosing one, awarding it, and never awarding a second one.
+// --- A payment the gateway already knows ------------------------------------------
 
-
-// A run against a stub started here, as a client of a real gateway: it checks every signature. The
-// stub's quotes carry none, since the SDK has no quote signer to make one with, so these runs prove
-// that an unsigned quote is never awarded; a quote that verifies is awarded only in a funded run.
+// A run against a stub started here, as a client of a real gateway.
 function realRunAgainst(gatewayUrl: string) {
   return {
     USE_STUB_GATEWAY: "false",
@@ -732,66 +724,9 @@ function realRunAgainst(gatewayUrl: string) {
   };
 }
 
-test("quote's stub output: every quote listed, the cheaper awarded, then completed", async () => {
-  const result = await runQuote(EXACT_STUB_ENV);
-  assert.equal(result.exitCode, 0, result.output);
-  assert.deepEqual(result.output.split("\n"), [
-    "",
-    "⚡  ATUM · Payment Gateway client · quote · stub  ·  no funds",
-    "🎯  Request pmt_golden",
-    "🛣️  0.05 pathUSD  ·  Base Sepolia USDC → Tempo (Moderato) pathUSD",
-    "📡  Requesting quotes via stub gateway",
-    "💬  2 quotes (qr_stub_0000000000000000)",
-    "    0.050005 USDC from settler 0x00000000000000000000000000000000000000a2  ·  stub quote, signature not checked",
-    "    0.05001 USDC from settler 0x00000000000000000000000000000000000000a1  ·  stub quote, signature not checked",
-    "🏆  Awarding 0.050005 USDC from settler 0x00000000000000000000000000000000000000a2",
-    "  ✅  Payment settled. — payment pay_stub_0000000000000000",
-    "   Destination  Tempo (Moderato) pathUSD — arrived (stub)",
-    "Status: completed",
-    "",
-  ]);
-});
-
-// Against a real gateway the settler's signature is checked before anything is signed. The stub's
-// quotes come from no settler, so a run that checks them must list them and award none. Its quote
-// request answers while still collecting, and its first read after the deadline is still open with
-// one quote, so this also covers reading the quotes again until bidding has closed.
-test("on a real gateway every quote's signature is checked: unsigned quotes are listed, never awarded", async () => {
-  const stub = await startStubGateway({ quotesCollecting: true });
-  try {
-    const result = await runQuote(realRunAgainst(stub.url));
-    assert.equal(result.exitCode, 1, result.output);
-    assert.match(result.output, /💬  2 quotes \(qr_stub_0+\)/, "the quotes are read once bidding has closed");
-    assert.equal(result.output.match(/✗ the quote's signature does not verify/g)?.length, 2, result.output);
-    assert.match(result.output, /no quote of qr_stub_0+ can be awarded, so no deposit was signed/);
-    assert.doesNotMatch(result.output, /Awarding/);
-    const reads = stub.calls().filter((c) => c.call === "GET /v1/payments/quote-requests/qr_stub_0000000000000000");
-    assert.equal(reads.length, 2, "read again while bidding was still open");
-    assert.deepEqual(stub.awards(), [], "no award was sent");
-  } finally {
-    await stub.close();
-  }
-});
-
-// The gateway lists no quote above the payer's cap and the SDK signs none, but a quote above it
-// must not stop the run when another one is within it, and must never be awarded.
-test("a quote above MAX_SOURCE_AMOUNT is listed but never awarded", async () => {
-  const amounts = { FULFILLMENT_AMOUNT: "50000" };
-  const oneWithin = await runQuote({ ...STUB_ENV, PRIVATE_KEY: randomPrivateKey(), ...amounts, MAX_SOURCE_AMOUNT: "50008" });
-  assert.equal(oneWithin.exitCode, 0, oneWithin.output);
-  assert.match(oneWithin.output, /0\.05001 USDC from settler 0x0+a1  ·  ✗ above MAX_SOURCE_AMOUNT/);
-  assert.match(oneWithin.output, /🏆  Awarding 0\.050005 USDC/);
-
-  const noneWithin = await runQuote({ ...STUB_ENV, PRIVATE_KEY: randomPrivateKey(), ...amounts, MAX_SOURCE_AMOUNT: "50004" });
-  assert.equal(noneWithin.exitCode, 1, noneWithin.output);
-  assert.equal(noneWithin.output.match(/✗ above MAX_SOURCE_AMOUNT/g)?.length, 2, noneWithin.output);
-  assert.match(noneWithin.output, /no deposit was signed/);
-  assert.doesNotMatch(noneWithin.output, /Awarding|Status:/);
-});
-
-// What a first run of `npm run quote` leaves behind: the pricier of the stub's quotes awarded under
-// the bare request id, as the quote script awards. Made here with the SDK, as that run would have
-// made it, since a run cannot be stopped between its award and its outcome.
+// What a run of pgc-make-payments-with-quote leaves behind: the pricier of the stub's quotes awarded
+// under the bare request id, as that app awards. Made here with the SDK, as that run would have made
+// it, so this app's tests do not depend on the other app.
 async function awardAsFirstRun(gatewayUrl: string, env: { PRIVATE_KEY: string; DEST_ADDRESS: string; REQUEST_ID: string }) {
   const depositor = new ethers.Wallet(env.PRIVATE_KEY).address;
   const sourceAsset = "eip155:84532/erc20:0x036CbD53842c5426634e7929541eC2318f3dCF7e";
@@ -827,62 +762,10 @@ function permitNonceOf(body: Record<string, unknown>): string {
   return String((JSON.parse(auth.signed_messages[0].message_prehash) as { message: { nonce: string } }).message.nonce);
 }
 
-// A re-run under the same REQUEST_ID follows the payment the first run's award made: it signs
-// nothing and awards nothing. Both quotes are past their award deadline and carry no settler
-// signature, so a re-run that checked or re-awarded either one would stop instead.
-test("resuming under REQUEST_ID follows the awarded quote's payment and signs nothing", async () => {
-  const stub = await startStubGateway({ quoteAwardDeadlineMs: -1000 });
-  try {
-    const env = { ...realRunAgainst(stub.url), REQUEST_ID: `pmt_resume_${randomBytes(6).toString("hex")}` };
-    const awarded = await awardAsFirstRun(stub.url, env);
-
-    const resumed = await runQuote(env);
-    assert.equal(resumed.exitCode, 0, resumed.output);
-    assert.match(resumed.output, /0\.05001 USDC from settler 0x0+a1  ·  awarded, payment pay_stub_0+\n/);
-    assert.match(resumed.output, /🏆  Already awarded: 0\.05001 USDC from settler 0x0+a1\n/);
-    assert.match(resumed.output, /Status: completed/);
-    assert.doesNotMatch(resumed.output, /Awarding/);
-    assert.deepEqual(
-      stub.awards().map((a) => [a.request_id, a.quote_id]),
-      [[env.REQUEST_ID, awarded]],
-      "only the first award: the re-run awards nothing",
-    );
-    assert.ok(
-      stub.calls().some((c) => c.call === "GET /v1/payments/pay_stub_0000000000000000/status"),
-      "the re-run reads the awarded payment's status",
-    );
-  } finally {
-    await stub.close();
-  }
-});
-
-// The awarded payment may still be settling, may have failed, or its status may not answer when
-// the re-run reads it: each ends as the same payment would after a submit.
-for (const [name, options, exitCode, expected] of [
-  ["still settling: the re-run waits for it", { pendingAttempts: 2 }, 0, /still settling — waiting[\s\S]*Status: completed/],
-  ["failed: the re-run says to start a new id", { settleAs: "failed" }, 1, /failed and nothing was delivered\..*NEW request id/],
-  ["unreadable: the re-run says it is not lost", { failedStatusReads: 1 }, 1, /status could not be read \(.*\)\. It is not lost/],
-] as const) {
-  test(`resuming an awarded payment that is ${name}`, async () => {
-    const stub = await startStubGateway({ quoteAwardDeadlineMs: -1000, ...options });
-    try {
-      const env = { ...realRunAgainst(stub.url), REQUEST_ID: `pmt_resume_${randomBytes(6).toString("hex")}` };
-      await awardAsFirstRun(stub.url, env);
-      const resumed = await runQuote(env);
-      assert.equal(resumed.exitCode, exitCode, resumed.output);
-      assert.match(resumed.output, /🏆  Already awarded: /);
-      assert.match(resumed.output, expected);
-      assert.equal(stub.awards().length, 1, "the re-run awards nothing");
-    } finally {
-      await stub.close();
-    }
-  });
-}
-
-// One REQUEST_ID is one payment whichever script made it: the award and a submit sign the same
-// Permit2 nonce, so at most one deposit can land, and the gateway refuses the second script's
-// terms. The run must name the script to resume with.
-test("pay under a REQUEST_ID that quote awarded is refused and names the script to resume with", async () => {
+// One REQUEST_ID is one payment whichever app made it: the award and a submit sign the same
+// Permit2 nonce, so at most one deposit can land, and the gateway refuses the second app's terms.
+// The run must name the app and script to resume with.
+test("pay under a REQUEST_ID that the quote app awarded is refused and names where to resume", async () => {
   const stub = await startStubGateway();
   try {
     const env = { ...realRunAgainst(stub.url), REQUEST_ID: `pmt_mixed_${randomBytes(6).toString("hex")}` };
@@ -890,7 +773,10 @@ test("pay under a REQUEST_ID that quote awarded is refused and names the script 
 
     const paid = await runClient(env);
     assert.equal(paid.exitCode, 1, paid.output);
-    assert.match(paid.output, /already identifies a payment with different economics\. If `npm run quote` started it, resume it with that script\./);
+    assert.match(
+      paid.output,
+      /already identifies a payment with different economics\. If `npm run quote` in pgc-make-payments-with-quote started it, resume it there\./,
+    );
     assert.doesNotMatch(paid.output, /Status: completed/);
     const [award] = stub.awards();
     const [submit] = stub.submittedRequests();
@@ -922,93 +808,3 @@ test("an error naming a payment says it exists and how to collect it", async () 
   }
 });
 
-test("quotes past their award deadline are listed, never awarded", async () => {
-  const stub = await startStubGateway({ quoteAwardDeadlineMs: -1000 });
-  try {
-    const result = await runQuote(realRunAgainst(stub.url));
-    assert.equal(result.exitCode, 1, result.output);
-    assert.equal(result.output.match(/✗ award deadline passed/g)?.length, 2, result.output);
-    assert.deepEqual(stub.awards(), [], "no award was sent");
-  } finally {
-    await stub.close();
-  }
-});
-
-test("when no settler quotes, the run shows the gateway's reason and awards nothing", async () => {
-  const stub = await startStubGateway({ quoteSourceAmounts: [] });
-  try {
-    // A gateway URL can carry a credential: output names its origin only.
-    const result = await runQuote(realRunAgainst(stub.url.replace("http://", "http://user:s3cret@")));
-    assert.equal(result.exitCode, 1, result.output);
-    assert.match(result.output, /no settler quoted \(qr_stub_0+: NO_SETTLER_FOR_CORRIDOR\)/);
-    assert.match(result.output, /📡  Requesting quotes via http:\/\/127\.0\.0\.1:\d+\n/);
-    assert.doesNotMatch(result.output, /s3cret/);
-    assert.deepEqual(stub.awards(), [], "no award was sent");
-  } finally {
-    await stub.close();
-  }
-});
-
-test("an award that settles as failed surfaces as terminal", async () => {
-  const result = await runQuote({ ...STUB_ENV, PRIVATE_KEY: randomPrivateKey(), STUB_SETTLE_AS: "failed" });
-  assert.equal(result.exitCode, 1, result.output);
-  assert.match(result.output, /failed and nothing was delivered/);
-  assert.doesNotMatch(result.output, /Status: completed/);
-});
-
-test("a stub session run sends the token on the quote request, the award and every status check", async () => {
-  const result = await runQuote({ ...STUB_ENV, USE_SESSION_TOKEN: "true", STUB_PENDING_ATTEMPTS: "1" });
-  assert.equal(result.exitCode, 0, result.output);
-  assert.match(result.output, /Quote request signed by 0x[0-9a-fA-F]{40}, the session's wallet/);
-  assert.match(result.output, /(\d+) of \1 gateway calls carried the key-bound session token and a proof/);
-});
-
-// As a session payment does: the gateway ties the session to the quote request through its signer,
-// so a session run opens a quote request signed by the session's wallet. The proof is checked on
-// the body the gateway received.
-test("a session run opens a quote request signed by the session's wallet", async () => {
-  const gateway = await startStubGateway();
-  const auth = await startStubAuth();
-  try {
-    const env = sessionRun(gateway.url, auth.url);
-    const address = new ethers.Wallet(env.PRIVATE_KEY).address;
-    // A run against this stub as a real gateway checks every quote's settler signature, and the
-    // stub's quotes have none, so it awards nothing: what is checked here is what it sent.
-    const result = await runQuote(env);
-    assert.ok(
-      result.output.includes(`Quote request signed by ${address}, the session's wallet`),
-      `expected the signed-request line:\n${result.output}`,
-    );
-    const bodies = gateway.quoteRequestBodies();
-    assert.equal(bodies.length, 1, result.output);
-    await assertSignedBy(bodies[0], address);
-  } finally {
-    await auth.close();
-    await gateway.close();
-  }
-});
-
-test("without USE_SESSION_TOKEN the quote request carries no document proof", async () => {
-  const gateway = await startStubGateway();
-  try {
-    const { USE_SESSION_TOKEN: _on, AUTH_URL: _auth, CREDENTIAL_FILE: _file, ...plain } = sessionRun(gateway.url, "");
-    const result = await runQuote(plain);
-    assert.doesNotMatch(result.output, /Quote request signed by/);
-    const bodies = gateway.quoteRequestBodies();
-    assert.equal(bodies.length, 1, result.output);
-    assert.equal("proof" in bodies[0], false, "an unsigned run must not attach a proof");
-    assert.equal("@context" in bodies[0], false, "an unsigned run must not attach a JSON-LD context");
-  } finally {
-    await gateway.close();
-  }
-});
-
-test("the quote flow keeps pay's checks: a real run needs PRIVATE_KEY, a custom amount needs a cap", async () => {
-  const noKey = await runQuote({ ...realRunAgainst("http://127.0.0.1:9"), PRIVATE_KEY: "" });
-  assert.equal(noKey.exitCode, 1, noKey.output);
-  assert.match(noKey.output, /PRIVATE_KEY is required in \.env for real settlement/);
-
-  const noCap = await runQuote({ ...STUB_ENV, PRIVATE_KEY: randomPrivateKey(), FULFILLMENT_AMOUNT: "60000" });
-  assert.equal(noCap.exitCode, 1, noCap.output);
-  assert.match(noCap.output, /MAX_SOURCE_AMOUNT is required when FULFILLMENT_AMOUNT is set/);
-});
