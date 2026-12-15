@@ -1,0 +1,26 @@
+{
+  "name": "pgc-make-payments-with-quote",
+  "version": "0.1.0",
+  "description": "Example Payment Gateway client that asks settlers for quotes, awards the cheapest that checks out, and collects the payment, using @atumlabs/payment-gateway-client",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "quote": "tsx src/client.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test src/*.test.ts"
+  },
+  "dependencies": {
+    "@atumlabs/payment-gateway-client": "7.0.0",
+    "dotenv": "16.6.1",
+    "ethers": "6.17.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.4",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3"
+  },
+  "overrides": {
+    "undici": "6.29.0"
+  }
+}

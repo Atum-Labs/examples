@@ -8,7 +8,8 @@ One granular job per app: a payer or a merchant for one protocol, or one way of 
 | [`x402-make-payments`](x402-make-payments) | Pay an x402 merchant |
 | [`mpp-accept-payments`](mpp-accept-payments) | Accept a payment over MPP (merchant, port 4030) |
 | [`mpp-make-payments`](mpp-make-payments) | Pay an MPP merchant |
-| [`pgc-make-payments`](pgc-make-payments) | Pay through the Payment Gateway client directly, with no merchant, or choose a settler's quote first |
+| [`pgc-make-payments`](pgc-make-payments) | Pay through the Payment Gateway client directly, with no merchant; the gateway chooses the settler |
+| [`pgc-make-payments-with-quote`](pgc-make-payments-with-quote) | Pay through the Payment Gateway client directly, after seeing every settler's quote and awarding one |
 | [`identity/show-for-session`](identity/show-for-session) | Show your credential once, and be recognized on every gateway call for a while |
 | [`identity/show-for-each-payment`](identity/show-for-each-payment) | Show your credential on a single payment |
 
@@ -22,7 +23,7 @@ The apps install `@atumlabs/x402-atum-escrow`, `@atumlabs/mppx-atum-escrow`, and
 
 ### Host defaults
 
-Do not hardcode a gateway or facilitator URL in example source. `pgc-make-payments` uses the published client's `defaultGateway` (`GATEWAY_URL` still overrides it for a local run). The hosts table in the root README is a snapshot of today's testnet hosts for humans; if it disagrees with the published client, follow the client.
+Do not hardcode a gateway or facilitator URL in example source. The PGC apps use the published client's `defaultGateway` (`GATEWAY_URL` still overrides it for a local run). The hosts table in the root README is a snapshot of today's testnet hosts for humans; if it disagrees with the published client, follow the client.
 
 CI runs `scripts/check-host-literals.sh` and fails if a reachable `atum.network` or `atumlabs.xyz` URL is checked in. After you change a host in the published client, bump the `@atumlabs/payment-gateway-client` version here — this repo does not read protocol's `hosts.yaml`.
 
@@ -55,7 +56,7 @@ cd jobs/x402-make-payments
 GATEWAY_URL=http://localhost:4020 npm run pay
 ```
 
-You should see a generated payer address, then `Status: 200` and `Report delivered`. MPP is the same pair on port **4030**: `mpp-accept-payments` + `mpp-make-payments`, with `GATEWAY_URL=http://localhost:4030` on the payer. PGC is a single app with no merchant — `cd jobs/pgc-make-payments && npm run pay` runs prepare → sign → submit against an in-process stub, and `npm run quote` asks for quotes and awards the cheapest.
+You should see a generated payer address, then `Status: 200` and `Report delivered`. MPP is the same pair on port **4030**: `mpp-accept-payments` + `mpp-make-payments`, with `GATEWAY_URL=http://localhost:4030` on the payer. PGC has no merchant — `cd jobs/pgc-make-payments && npm run pay` runs prepare → sign → submit against an in-process stub, and `cd jobs/pgc-make-payments-with-quote && npm run quote` asks for quotes and awards the cheapest.
 
 The identity apps both show the Known to Atum credential: `cd jobs/identity/show-for-session && npm run token` shows it once for a session token and sends the token on gateway calls, and `cd jobs/identity/show-for-each-payment && npm run pay` shows it on a payment. Each prints what Atum checked, and `TAMPER` breaks one rule at a time.
 
@@ -71,7 +72,7 @@ Each app is a standalone project with its own tests, but the repo root has a thi
 | `npm test` | `test:smoke` (every job), then `test:demos` (the typecheck and offline tests of each demo that opts in) | None |
 | `npm run test:smoke:pending` | The same suites, with the stubs reporting settlement as still in flight — exercises the payer's re-attempt / wait path | None |
 | `npm run test:e2e` | Real, funded settlement for x402, MPP, and PGC against production-testnet | Real testnet funds (both chains) |
-| `npm run test:e2e:pgc-quote` | One real PGC payment through a quote: request quotes, award the cheapest, collect | Real testnet funds (Base Sepolia) |
+| `npm run test:e2e:pgc-quote` | One real payment through a quote with `pgc-make-payments-with-quote`: request quotes, award the cheapest, collect | Real testnet funds (Base Sepolia) |
 | `npm run test:all` | Smoke, then the funded e2e | Real testnet funds |
 | `npm run typecheck` | `tsc --noEmit` across every app | — |
 
@@ -87,7 +88,7 @@ npm run install:all
 npm test
 ```
 
-Hermetic: x402/MPP run the full `402 → pay → 200` flow in-process against a stub; PGC runs prepare → sign → submit → collect, and quote request → award → collect, against its own stub; the identity apps run against stub authorization and gateway services — no gateway, no facilitator, no funds, no key required. It's the fast "is the wiring intact?" check; the funded e2e tests auto-skip.
+Hermetic: x402/MPP run the full `402 → pay → 200` flow in-process against a stub; the PGC apps run prepare → sign → submit → collect, and quote request → award → collect, against their own stub; the identity apps run against stub authorization and gateway services — no gateway, no facilitator, no funds, no key required. It's the fast "is the wiring intact?" check; the funded e2e tests auto-skip.
 
 ### Step 3 - Funded settlement — real testnet funds
 
@@ -119,13 +120,13 @@ npm run test:e2e
 
 Each `accept` app spawns the **real** `make` client against the hosted facilitator/gateway, so this exercises both sides (payer *and* merchant) of each protocol, each direction — four real settlements. Each prints a heartbeat (`⏳ … still settling — Ns elapsed`) while it settles (typically 25–40s per leg) and, on success, a direction-tagged summary with the corridor, amount, and on-chain transaction links. See the [settlement proof](../docs/settlement-proof.md) to verify the result on-chain.
 
-PGC runs alongside them as a fifth real settlement (`npm run pay` against `USE_STUB_GATEWAY=false`). It has no merchant pair — see [`pgc-make-payments`](pgc-make-payments). Unlike the x402/MPP suites, PGC's real run is not wrapped in a test that skips quietly when `PRIVATE_KEY` is unset — it exits non-zero. `npm run test:e2e:pgc-quote` settles one more PGC payment through a quote, on its own: `test:e2e` does not run it.
+PGC runs alongside them as a fifth real settlement (`npm run pay` against `USE_STUB_GATEWAY=false`). It has no merchant pair — see [`pgc-make-payments`](pgc-make-payments). Unlike the x402/MPP suites, PGC's real run is not wrapped in a test that skips quietly when `PRIVATE_KEY` is unset — it exits non-zero. `npm run test:e2e:pgc-quote` settles one more PGC payment through a quote, with [`pgc-make-payments-with-quote`](pgc-make-payments-with-quote), on its own: `test:e2e` does not run it.
 
 **Options.** Set `SKIP_REVERSE=1` to run the forward leg only (a quick check, or a wallet funded on just one chain). A slow corridor needs no special handling — the payer re-attempts the purchase until it settles. To run one app alone, `cd` into it and `npm test` (add `RUN_REAL_E2E=1` for the funded legs).
 
 `.env` configures the apps you start **by hand** (`npm run dev`, `npm run pay`). The test suites deliberately do not read it, so a `.env` left over from local work cannot change what a funded run settles — set these in your **shell** instead: `FACILITATOR_URL`, `GATEWAY_URL`, the corridor (`SOURCE_NETWORK`, `SOURCE_ASSET`, `DEST_NETWORK`, `DEST_ASSET`), and each leg's source-chain RPC (`RPC_URL` forward, `REVERSE_RPC_URL` reverse). All default to the shipped corridor, and each leg prints the corridor it is about to settle before any funds move.
 
-> **Other corridors:** Base ↔ Tempo is what these examples are hardened against and wired to out of the box. Atum supports [other corridors](https://docs.atum.xyz/get-started/reference/supported-assets) — export the variables above to exercise one (`.env` is for the by-hand `npm run dev`); see [`settlement-proof.md`](../docs/settlement-proof.md). Two values don't follow the corridor: each leg's RPC must point at that leg's own **source** chain, and `FULFILLMENT_AMOUNT` is atomic units for a **6-decimal** token. PGC (`pgc-make-payments`) also needs `MAX_SOURCE_AMOUNT` whenever `FULFILLMENT_AMOUNT` is exported: the most the payer authorizes from the source, in atomic units of the **source** token. The client never derives it, because that needs both tokens' decimals and a price.
+> **Other corridors:** Base ↔ Tempo is what these examples are hardened against and wired to out of the box. Atum supports [other corridors](https://docs.atum.xyz/get-started/reference/supported-assets) — export the variables above to exercise one (`.env` is for the by-hand `npm run dev`); see [`settlement-proof.md`](../docs/settlement-proof.md). Two values don't follow the corridor: each leg's RPC must point at that leg's own **source** chain, and `FULFILLMENT_AMOUNT` is atomic units for a **6-decimal** token. PGC (`pgc-make-payments`, `pgc-make-payments-with-quote`) also needs `MAX_SOURCE_AMOUNT` whenever `FULFILLMENT_AMOUNT` is exported: the most the payer authorizes from the source, in atomic units of the **source** token. The client never derives it, because that needs both tokens' decimals and a price.
 
 ## Evaluating settlement
 

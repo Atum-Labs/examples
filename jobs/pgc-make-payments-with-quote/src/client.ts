@@ -27,7 +27,8 @@ import {
 } from "./setup.js";
 
 // Ask settlers for quotes, see every one, award the cheapest that checks out, then collect the
-// payment exactly as `npm run pay` does. No payment is authorized until a quote is chosen.
+// payment exactly as pgc-make-payments' `npm run pay` does. No payment is authorized until a
+// quote is chosen.
 
 const {
   useStubGateway,
@@ -196,7 +197,7 @@ async function main(): Promise<void> {
       privateKey,
       pinnedAddress: depositor,
     });
-    // The award's idempotency key is the request id itself, the one `npm run pay` submits under, so
+    // The award's idempotency key is the request id itself, the one pgc-make-payments submits under, so
     // one id is one payment whichever script makes it: both sign the same deposit nonce, so at most
     // one deposit can land, and with the same session setting the gateway refuses the other script.
     let result;

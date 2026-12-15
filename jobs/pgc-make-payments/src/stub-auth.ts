@@ -3,6 +3,11 @@
  * SPDX-License-Identifier: MIT
  */
 
+// Shared by pgc-make-payments and pgc-make-payments-with-quote, so both pay the same way and one
+// request id is one payment whichever app made it. Each app is a standalone package and keeps its
+// own copy: edit shared/pgc/stub-auth.ts at the repo root and run `npm run sync:shared`. CI fails if a
+// copy drifts.
+
 // An in-process stand-in for the Atum authorization service, for a stub run with
 // USE_SESSION_TOKEN=true: it needs no credential, no network and no keys.
 //
