@@ -44,9 +44,14 @@ const TYPES = {
 
 async function authorizationFor(
   entry: AcceptEntry,
-  { validBefore = NOW + 300, message = {}, signer = operator }: { validBefore?: number; message?: Record<string, string>; signer?: BaseWallet } = {},
+  {
+    validBefore = NOW + 300,
+    message = {},
+    domain: domainOver = {},
+    signer = operator,
+  }: { validBefore?: number; message?: Record<string, string>; domain?: Record<string, string | number>; signer?: BaseWallet } = {},
 ): Promise<FulfillmentAuthorization> {
-  const domain = { name: "USDC", version: "2", chainId: 84532, verifyingContract: getAddress(entry.asset) };
+  const domain = { name: "USDC", version: "2", chainId: 84532, verifyingContract: getAddress(entry.asset), ...domainOver };
   const full = {
     from: operator.address,
     to: getAddress(entry.payTo),
@@ -98,6 +103,13 @@ test("offers the operator's transfer cannot satisfy are refused, each with its r
   }
 });
 
+test("the amount limit, an empty amount, and a version that differs from the token's", () => {
+  assert.deepEqual(entryProblems({ ...STUB_OFFER, amount: "100000" }, CTX), []);
+  assert.match(entryProblems({ ...STUB_OFFER, amount: "100001" }, CTX).join(), /above this payer's limit/);
+  assert.match(entryProblems({ ...STUB_OFFER, amount: "" }, CTX).join(), /not an integer of atomic units/);
+  assert.match(entryProblems({ ...STUB_OFFER, extra: { name: "USDC", version: "1" } }, CTX).join(), /differ from the token's USDC\/2/);
+});
+
 test("an offer whose extra.verifyingContract is not its asset is refused", () => {
   const offer = { ...STUB_OFFER, extra: { ...STUB_OFFER.extra, verifyingContract: "0x000000000000000000000000000000000000dEaD" } };
   assert.match(entryProblems(offer, CTX).join(), /verifyingContract .* is not the asset/);
@@ -124,6 +136,8 @@ test("the payment requests a transfer authorization, pays the merchant's payTo, 
   assert.equal(params.fulfillmentDeadlineSeconds, 600);
   assert.equal(maxSourceFor(1n), 2n);
   assert.equal("resolvedDefaults" in params, false);
+  const capped = paymentParams(STUB_OFFER, { depositor: operator.address, requestId: "r1", sourceAsset: SOURCE, maxSourceAmount: "10000000000000000" });
+  assert.equal(capped.maxSourceAmount, "10000000000000000");
 });
 
 test("a pinned fulfillment proxy is named in the payment and required of the prepared request", async () => {
@@ -180,6 +194,38 @@ test("a transfer authorization paying the wrong account or amount is held", asyn
   const fa = await authorizationFor(STUB_OFFER, { message: { to: "0x000000000000000000000000000000000000dEaD", value: "9999" } });
   const problems = authorizationProblems(fa, { entry: STUB_OFFER, nowSeconds: NOW, marginSeconds: 30 });
   assert.equal(problems.length, 2, problems.join("\n"));
+});
+
+// Each changes one field and is signed correctly, so only the check for that field can hold it.
+for (const [name, over, expected] of [
+  ["token", { domain: { verifyingContract: "0x000000000000000000000000000000000000dEaD" } }, /^token 0x0+dEaD, not/],
+  ["chain", { domain: { chainId: 8453 } }, /^chain 8453, not eip155:84532/],
+  ["name", { domain: { name: "USD Coin" } }, /^signed under USD Coin\/2/],
+  ["version", { domain: { version: "1" } }, /^signed under USDC\/1/],
+  ["validAfter", { message: { validAfter: String(NOW + 10) } }, /^not valid until/],
+] as const) {
+  test(`a transfer authorization with another ${name} is held`, async () => {
+    const fa = await authorizationFor(STUB_OFFER, over);
+    const problems = authorizationProblems(fa, { entry: STUB_OFFER, nowSeconds: NOW, marginSeconds: 30 });
+    assert.equal(problems.length, 1, problems.join("\n"));
+    assert.match(problems[0], expected);
+  });
+}
+
+test("a transfer authorization of another scheme is held", async () => {
+  const fa = { ...(await authorizationFor(STUB_OFFER)), scheme: "Permit2" };
+  assert.deepEqual(authorizationProblems(fa, { entry: STUB_OFFER, nowSeconds: NOW, marginSeconds: 30 }), ["scheme is Permit2, not EIP-3009"]);
+});
+
+test("a time that doesn't parse holds the transfer instead of passing it", async () => {
+  const fa = await authorizationFor(STUB_OFFER);
+  const problems = authorizationProblems(fa, { entry: STUB_OFFER, nowSeconds: Number.NaN, marginSeconds: 30 });
+  assert.ok(problems.some((p) => /left before it expires/.test(p)), problems.join("\n"));
+  assert.ok(problems.some((p) => /not valid until/.test(p)), problems.join("\n"));
+  const prehash = JSON.parse(fa.authorization.message_prehash);
+  prehash.message.validBefore = "soon";
+  const garbled = { ...fa, authorization: { ...fa.authorization, message_prehash: JSON.stringify(prehash) } };
+  assert.match(authorizationProblems(garbled, { entry: STUB_OFFER, nowSeconds: NOW, marginSeconds: 30 }).join(), /NaNs left before it expires/);
 });
 
 test("a transfer authorization signed by someone other than its from is held", async () => {

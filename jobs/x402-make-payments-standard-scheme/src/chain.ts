@@ -10,11 +10,12 @@ import { toFacilitatorEvmSigner } from "@x402/evm";
 import type { AcceptEntry, TokenDomain } from "./entry.js";
 
 // The merchant's chain, read-only. The payer never sends a transaction here: the merchant's
-// facilitator submits the transfer. The payer reads three things:
+// facilitator submits the transfer. The payer reads four things:
 //   - the token's signing domain, which the merchant's offer must name;
 //   - the chain's clock, which is what the transfer's validBefore is judged against;
 //   - the stock x402 verify, run on the exact payment it is about to send, so a transfer the
-//     merchant would refuse is held instead of sent.
+//     merchant would refuse is held instead of sent;
+//   - whether the transfer was used, which says the merchant was paid when its answer doesn't.
 
 export interface MerchantChain {
   tokenDomain(asset: string): Promise<TokenDomain>;

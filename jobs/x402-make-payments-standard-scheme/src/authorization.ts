@@ -42,7 +42,9 @@ export function maxSourceFor(amount: bigint): bigint {
 /**
  * preparePaymentRequest parameters for paying `entry` from `sourceAsset`. Without
  * `fulfillmentProxy` the payment names the gateway's default proxy; pass one to pin a proxy
- * known to sign transfer authorizations.
+ * known to sign transfer authorizations. Without `maxSourceAmount` the cap is `maxSourceFor`
+ * the merchant's amount, which only holds when the source token has the merchant token's
+ * price and decimals.
  */
 export function paymentParams(
   entry: AcceptEntry,
@@ -51,13 +53,14 @@ export function paymentParams(
     requestId,
     sourceAsset,
     fulfillmentProxy,
-  }: { depositor: string; requestId: string; sourceAsset: string; fulfillmentProxy?: string },
+    maxSourceAmount,
+  }: { depositor: string; requestId: string; sourceAsset: string; fulfillmentProxy?: string; maxSourceAmount?: string },
 ) {
   const amount = BigInt(entry.amount);
   return {
     depositor,
     fulfillmentAmount: amount.toString(),
-    maxSourceAmount: maxSourceFor(amount).toString(),
+    maxSourceAmount: maxSourceAmount ?? maxSourceFor(amount).toString(),
     sourceAsset,
     destinationAccount: getAddress(entry.payTo),
     destinationAsset: `${entry.network}/erc20:${getAddress(entry.asset)}`,
@@ -172,9 +175,10 @@ export function authorizationProblems(
     // A malformed signature recovers to no one.
   }
   if (!signer || !sameAddress(signer, message.from)) problems.push(`the signature is not from ${message.from}`);
+  // Written so a time that doesn't parse (NaN) is held: every comparison with NaN is false.
   const left = Number(message.validBefore) - nowSeconds;
-  if (left < marginSeconds) problems.push(`${left}s left before it expires; sending needs ${marginSeconds}s`);
-  if (Number(message.validAfter) > nowSeconds) problems.push(`not valid until ${message.validAfter}`);
+  if (!Number.isFinite(left) || !(left >= marginSeconds)) problems.push(`${left}s left before it expires; sending needs ${marginSeconds}s`);
+  if (!(Number(message.validAfter) <= nowSeconds)) problems.push(`not valid until ${message.validAfter}`);
   if (deadlineSeconds !== undefined && !Number.isFinite(deadlineSeconds)) {
     problems.push("the payment has no readable fulfillment deadline to bound it by");
   } else if (deadlineSeconds !== undefined && Number(message.validBefore) > deadlineSeconds) {

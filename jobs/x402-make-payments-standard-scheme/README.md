@@ -56,7 +56,14 @@ A stub run needs no `.env`. It starts an in-process Atum gateway and a standard 
 Status: 200
 ```
 
-The stub gateway checks the payer's signature on the request, and the stub merchant checks the operator's signature, recipient, and amount on the transfer. To see the case where no operator delivers, run `STUB_NEVER_AUTHORIZE=true npm run pay`.
+The stub gateway checks the payer's signature on the request, and the stub merchant checks the operator's signature, recipient, and amount on the transfer. A stub run never touches a chain, even with `SOURCE_RPC_URL` and `PRIVATE_KEY` set. To see other outcomes:
+
+| Variable | What the stub does |
+|---|---|
+| `STUB_NEVER_AUTHORIZE=true` | No operator delivers: the payment ends `refund_available`. |
+| `STUB_END_STATUS` | The payment ends with this status instead (`failed`, `refunded`, `refunding`). |
+| `STUB_PENDING_ATTEMPTS` | Status checks that answer `pending` before the authorization appears. Default: `1`. |
+| `STUB_FAULTS` | Comma-separated failures to play, listed in [`src/stub.ts`](src/stub.ts), such as `status-503-once` or `already-paid`. |
 
 ## Going to testnet
 
@@ -74,7 +81,7 @@ The shipped `.env.example` pays from **Arbitrum Sepolia USDC** to a merchant pai
    cp .env.example .env
    ```
 
-   Set `USE_STUB_GATEWAY=false`, `PRIVATE_KEY=` (a funded testnet key), `MERCHANT_URL=http://localhost:4040/paid`, and `SOURCE_RPC_URL=https://sepolia-rollup.arbitrum.io/rpc` so the client approves Permit2 before signing.
+   Set `USE_STUB_GATEWAY=false`, `PRIVATE_KEY=` (a funded testnet key), `MERCHANT_URL=http://localhost:4040/paid`, `FULFILLMENT_PROXY=` (the fulfillment proxy that signs transfer authorizations), and `SOURCE_RPC_URL=https://sepolia-rollup.arbitrum.io/rpc` so the client approves Permit2 before signing.
 
 3. **Pay:**
 
@@ -89,15 +96,19 @@ On success the client prints the deposit on Arbitrum Sepolia, the merchant's set
 | `USE_STUB_GATEWAY` | No | `true` (default) runs the stub. `false` pays a real merchant through Atum's gateway. |
 | `PRIVATE_KEY` | For real settlement | The payer's key. Unset in a stub run, the client generates one. |
 | `MERCHANT_URL` | For real settlement | The x402 resource to buy. https, or http on localhost. |
-| `SOURCE_RPC_URL` | No | Arbitrum Sepolia RPC. When set, the client approves Permit2 for the source token if the allowance is short. |
+| `FULFILLMENT_PROXY` | For real settlement | The fulfillment proxy the payment names. It must be one that signs transfer authorizations: a payment naming one that can't still takes the deposit, with no automatic refund. The client never falls back to the gateway's default. |
+| `SOURCE_RPC_URL` | No | Arbitrum Sepolia RPC. When set, the client approves Permit2 for the source token if the allowance is short. Ignored in a stub run. |
 | `SOURCE_NETWORK`, `SOURCE_ASSET` | No | Where the deposit comes from. Default: Arbitrum Sepolia USDC. |
+| `MAX_SOURCE_AMOUNT` | When `SOURCE_ASSET` is set | The most to deposit, in the source token's smallest units. For the default USDC source it is the merchant's amount plus 1%, which only holds for a token with the same price and decimals. |
 | `MERCHANT_NETWORK`, `MERCHANT_ASSET`, `MERCHANT_RPC_URL` | No | Where the merchant must be paid, and an RPC there for reads. Default: Base Sepolia USDC. |
 | `MAX_AMOUNT` | No | The most the client pays for one request, in the token's smallest units. Default: `100000` (0.10 USDC). |
 | `GATEWAY_URL` | No | The Atum gateway. Default: Atum's hosted testnet gateway. |
 
 ### Resuming a run
 
-Each run prints its request id. If a run is cut off, re-run with `REQUEST_ID=<id> npm run pay`. The gateway resolves the re-submitted request onto the same payment, so there is no second deposit. If the merchant already used the transfer, its facilitator refuses it a second time, and the client reads the chain to report that the merchant was paid.
+Each run prints its request id. If a run is cut off, re-run with `REQUEST_ID=<id> npm run pay`. The gateway resolves the re-submitted request onto the same payment, so there is no second deposit. Before sending the transfer, the client reads the chain: if the merchant already used it, the client reports that the merchant was paid and sends nothing.
+
+A payment that ended `failed` or `refunded` is final. Re-running with its request id lands on the same payment, so buying again needs a new one.
 
 Don't put `REQUEST_ID` in `.env`, or every run would resolve onto the same payment.
 
@@ -106,8 +117,8 @@ Don't put `REQUEST_ID` in `.env`, or every run would resolve onto the same payme
 | Code | Meaning |
 |---|---|
 | `0` | The merchant was paid and returned the resource. |
-| `1` | Nothing was deposited: the merchant can't be paid this way, the config is incomplete, or the gateway refused the payment. |
-| `3` | A deposit was taken but the merchant's answer is unclear, or no transfer authorization came. The output says whether the deposit can be refunded. Don't pay again under a new request id before it resolves. |
+| `1` | Nothing was deposited: the merchant can't be paid this way, the config is incomplete, or the gateway refused the payment. Never used once the payment was submitted, or on a `REQUEST_ID` resume. |
+| `3` | A deposit was or may have been taken, and the run didn't end with the resource: the merchant's answer is unclear, no transfer authorization came, or something failed after the submit. The output says what is known and prints the `REQUEST_ID` to check it with. Don't pay again under a new request id before it resolves. |
 
 ## Testing
 
@@ -115,7 +126,7 @@ Don't put `REQUEST_ID` in `.env`, or every run would resolve onto the same payme
 npm test
 ```
 
-Unit tests cover offer selection, the prepared request check, and the transfer authorization checks. The smoke test runs the real client as a child process in stub mode.
+Unit tests cover offer selection, the prepared request check, each transfer authorization check, and the verify's handling of a failing RPC. The smoke test runs the real client as a child process in stub mode, including the stub's failures, so each exit code and message is checked end to end.
 
 ## Project structure
 

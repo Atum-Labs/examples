@@ -7,6 +7,7 @@ import "dotenv/config";
 import { randomBytes } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ethers } from "ethers";
+import { x402Client, x402HTTPClient } from "@x402/core/client";
 import {
   PaymentGatewayClient,
   createSenderSigner,
@@ -29,19 +30,22 @@ import {
   type PreparedRequest,
 } from "./authorization.js";
 import { merchantChain, type MerchantChain } from "./chain.js";
-import { STUB_ASSET, STUB_NETWORK, startStub, type Stub } from "./stub.js";
+import { STUB_ASSET, STUB_NETWORK, startStub, stubOptionsFromEnv, type Stub } from "./stub.js";
 import { banner, detail, endpointLabel, formatAmount, line, txLink } from "./display.js";
 
 const USE_STUB_GATEWAY = (process.env.USE_STUB_GATEWAY ?? "true") !== "false";
+const DEFAULT_SOURCE_ASSET = "0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d";
 
 const {
   PRIVATE_KEY,
   REQUEST_ID,
   MERCHANT_URL,
   GATEWAY_URL,
+  FULFILLMENT_PROXY,
   SOURCE_RPC_URL,
   SOURCE_NETWORK = "eip155:421614",
-  SOURCE_ASSET = "0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d",
+  SOURCE_ASSET = DEFAULT_SOURCE_ASSET,
+  MAX_SOURCE_AMOUNT,
   MERCHANT_NETWORK = "eip155:84532",
   MERCHANT_ASSET = "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
   MERCHANT_RPC_URL = "https://sepolia.base.org",
@@ -61,6 +65,22 @@ if (!USE_STUB_GATEWAY && !MERCHANT_URL) {
   console.error("Error: MERCHANT_URL is required for real settlement: the x402 resource to buy.");
   process.exit(1);
 }
+// A payment naming a proxy that can't sign transfer authorizations still takes the deposit, with
+// no automatic refund, so a real run never falls back to the gateway's default proxy.
+if (!USE_STUB_GATEWAY && !ethers.isAddress(FULFILLMENT_PROXY ?? "")) {
+  console.error("Error: FULFILLMENT_PROXY is required for real settlement: the address of a fulfillment proxy that signs transfer authorizations.");
+  process.exit(1);
+}
+// The derived cap (the merchant's amount plus 1%) is only right for a source token with the
+// merchant token's price and decimals, which the default USDC source has.
+if (SOURCE_ASSET.toLowerCase() !== DEFAULT_SOURCE_ASSET.toLowerCase() && !MAX_SOURCE_AMOUNT) {
+  console.error("Error: MAX_SOURCE_AMOUNT is required when SOURCE_ASSET is set: the most to deposit, in the source token's smallest units.");
+  process.exit(1);
+}
+if (MAX_SOURCE_AMOUNT && !/^[0-9]+$/.test(MAX_SOURCE_AMOUNT)) {
+  console.error(`Error: MAX_SOURCE_AMOUNT ${MAX_SOURCE_AMOUNT} is not an integer of the source token's smallest units.`);
+  process.exit(1);
+}
 
 const privateKey = PRIVATE_KEY || ethers.Wallet.createRandom().privateKey;
 const wallet = new ethers.Wallet(privateKey);
@@ -72,6 +92,11 @@ const wallet = new ethers.Wallet(privateKey);
 //
 // Don't put REQUEST_ID in .env: every later run would resolve onto the same payment.
 const requestId = REQUEST_ID || `pmt_${randomBytes(10).toString("hex")}`;
+
+// Whether a deposit may exist under this request id. Exit 1 promises that none does, and a script
+// that trusts it pays again under a new id, so it is true from the submit on (and from the start
+// when resuming), and false again only when the gateway refuses a new payment.
+let depositPossible = Boolean(REQUEST_ID);
 
 /**
  * Plain http lets anyone on the path rewrite the 402's payTo and take the operator's transfer.
@@ -88,11 +113,12 @@ function merchantUrlProblem(url: string): string | undefined {
 
 /**
  * The escrow takes the deposit through Permit2, so the source token must allow it. Reads the
- * allowance first and sends an approval only when it falls short. Skipped when SOURCE_RPC_URL
- * is unset: a stub has no chain, and a real wallet may already be approved.
+ * allowance first and sends an approval only when it falls short. Skipped in a stub run, which
+ * never touches a chain whatever .env holds, and when SOURCE_RPC_URL is unset: a real wallet may
+ * already be approved.
  */
 async function maybeApproveSource(maxSourceAmount: string): Promise<void> {
-  if (!SOURCE_RPC_URL) return;
+  if (USE_STUB_GATEWAY || !SOURCE_RPC_URL) return;
   const provider = new ethers.JsonRpcProvider(SOURCE_RPC_URL);
   const expected = BigInt(SOURCE_NETWORK.split(":")[1]);
   const actual = (await provider.getNetwork()).chainId;
@@ -111,6 +137,7 @@ async function maybeApproveSource(maxSourceAmount: string): Promise<void> {
 
 /** Submits the signed request and returns its payment id. */
 async function submit(client: PaymentGatewayClient, request: unknown): Promise<string> {
+  depositPossible = true;
   try {
     const submitted = await client.payments.submitPayment({ requestBody: request as never });
     if (submitted.idempotent_replay) detail(`handed back existing payment ${submitted.payment_id}: no second deposit`);
@@ -118,11 +145,11 @@ async function submit(client: PaymentGatewayClient, request: unknown): Promise<s
   } catch (error) {
     // A timeout does not mean nothing was created. The request id is the handle that survives
     // the gap; never recover by starting a new one.
-    if (isGatewayTimeoutError(error)) {
-      throw new Error(`submit timed out; the payment may still have been accepted. Re-run with REQUEST_ID=${requestId}.`);
-    }
+    if (isGatewayTimeoutError(error)) throw new Error("submit timed out; the payment may still have been accepted");
     const gw = getErrorResponse(error);
-    throw new Error(gw ? `the gateway refused the payment: ${gw.code}: ${gw.message}` : (error as Error).message);
+    if (!gw) throw error;
+    if (!REQUEST_ID) depositPossible = false;
+    throw new Error(`the gateway refused the payment: ${gw.code}: ${gw.message}`);
   }
 }
 
@@ -140,9 +167,18 @@ interface PaymentStatus {
  */
 async function waitForAuthorization(client: PaymentGatewayClient, paymentId: string, until: number): Promise<PaymentStatus> {
   let depositShown = false;
+  let checkFailed = false;
   let last: PaymentStatus | undefined;
   while (Date.now() < until) {
-    last = (await client.payments.getPaymentStatus({ paymentId })) as unknown as PaymentStatus;
+    try {
+      last = (await client.payments.getPaymentStatus({ paymentId })) as unknown as PaymentStatus;
+    } catch (err) {
+      // A failed check says nothing about the payment: keep asking until the deadline.
+      if (!checkFailed) line("⚠️", `A status check failed (${(err as Error).message}); still waiting`);
+      checkFailed = true;
+      await sleep(STATUS_INTERVAL_MS);
+      continue;
+    }
     const deposit = last.transactions?.deposit;
     if (deposit && !depositShown) {
       depositShown = true;
@@ -166,6 +202,13 @@ async function payMerchant(
   deadlineSeconds: number,
 ): Promise<number> {
   const { message } = signedTransfer(fa);
+  // On a resumed run the merchant may already have used this transfer. Then it was paid, and the
+  // verify below would refuse the transfer as a used nonce, so ask the chain first.
+  if (await chain.authorizationUsed(entry.asset, message.from, message.nonce)) {
+    line("✅", "The transfer authorization was already used: the merchant was paid.");
+    detail("Its resource came with the response to the run that sent it; this run can't fetch it again.");
+    return 3;
+  }
   const problems = authorizationProblems(fa, {
     entry,
     nowSeconds: await chain.now(),
@@ -187,29 +230,73 @@ async function payMerchant(
 
   line("📨", "Sending the transfer authorization to the merchant as the x402 payment");
   let response: Response | undefined;
+  let body = "";
   try {
     response = await fetch(url, { headers, redirect: "manual" });
+    body = await response.text();
   } catch (err) {
     line("⚠️", `The merchant did not answer: ${(err as Error).message}`);
   }
-  const settleHeader = response?.headers.get("payment-response");
-  const settle = settleHeader ? JSON.parse(Buffer.from(settleHeader, "base64").toString("utf8")) : undefined;
+  const settle = response && settleResponse(response);
   if (response && settle?.success) {
     line("✅", `Merchant paid in ${endpointLabel(entry.network, entry.asset)}`);
     if (!USE_STUB_GATEWAY && settle.transaction) detail(txLink(entry.network, settle.transaction));
-    console.log(`Status: ${response.status}`);
-    console.log(JSON.stringify(await response.json().catch(() => response.text()), null, 2));
+    printResource(response.status, body);
     return 0;
   }
   // No clear answer. The merchant may still have submitted the transfer, so the chain says
   // whether it was used. Never resend blind.
-  const used = await chain.authorizationUsed(entry.asset, message.from, message.nonce).catch(() => undefined);
-  if (used === true) {
+  let used: boolean;
+  try {
+    used = await chain.authorizationUsed(entry.asset, message.from, message.nonce);
+  } catch (err) {
+    line("⚠️", `The merchant answered ${response?.status ?? "nothing"}, and reading whether the transfer was used failed (${(err as Error).message}).`);
+    detail(`The merchant may have been paid. Re-run with REQUEST_ID=${requestId} to check; don't pay again under a new request id.`);
+    return 3;
+  }
+  if (used && response?.ok) {
+    line("✅", `The transfer was used, so the merchant was paid in ${endpointLabel(entry.network, entry.asset)}; its payment response didn't decode.`);
+    printResource(response.status, body);
+    return 0;
+  }
+  if (used) {
     line("✅", `The transfer was used, so the merchant was paid, but it answered ${response?.status ?? "nothing"}.`);
     return 3;
   }
   line("⚠️", `The merchant refused or did not answer (${response?.status ?? "no response"}), and the transfer is unused.`);
   return holdMessage(message.validBefore);
+}
+
+/** The merchant's settlement answer, or undefined when it sent none or one that doesn't decode. */
+function settleResponse(response: Response) {
+  try {
+    return new x402HTTPClient(new x402Client()).getPaymentSettleResponse((name) => response.headers.get(name));
+  } catch {
+    return undefined;
+  }
+}
+
+/** The resource as the merchant sent it: pretty-printed when it is JSON. */
+function printResource(status: number, body: string): void {
+  console.log(`Status: ${status}`);
+  try {
+    console.log(JSON.stringify(JSON.parse(body), null, 2));
+  } catch {
+    console.log(body);
+  }
+}
+
+/** What to do about a payment that ended, or is still waiting, without a transfer authorization. */
+function noAuthorizationAdvice(status: string): string {
+  switch (status) {
+    case "refund_available":
+      return "No operator delivered. The deposit can be refunded: the payment's status carries the refund signature.";
+    case "failed":
+    case "refunded":
+      return `The payment is final. Re-running with REQUEST_ID=${requestId} lands on this same payment, so buying again needs a new request id.`;
+    default:
+      return `Check it later under REQUEST_ID=${requestId}; don't pay again while it is pending.`;
+  }
 }
 
 function holdMessage(validBefore: string): number {
@@ -226,12 +313,7 @@ async function main(): Promise<number> {
 
   let stub: Stub | undefined;
   try {
-    stub = USE_STUB_GATEWAY
-      ? await startStub({
-          pendingChecks: Number(process.env.STUB_PENDING_CHECKS ?? 1),
-          neverAuthorize: process.env.STUB_NEVER_AUTHORIZE === "true",
-        })
-      : undefined;
+    stub = USE_STUB_GATEWAY ? await startStub(stubOptionsFromEnv(process.env)) : undefined;
     const url = stub?.merchantUrl ?? (MERCHANT_URL as string);
     const network = stub ? STUB_NETWORK : MERCHANT_NETWORK;
     const asset = stub ? STUB_ASSET : MERCHANT_ASSET;
@@ -265,11 +347,13 @@ async function main(): Promise<number> {
 
     // 3. Prepare a payment that requests a transfer authorization, check it, sign, submit.
     const sourceAsset = `${SOURCE_NETWORK}/erc20:${SOURCE_ASSET}`;
-    const params = paymentParams(entry, { depositor: wallet.address, requestId, sourceAsset });
+    // The stub serves its own proxy; a real run names the one it was given.
+    const fulfillmentProxy = stub ? undefined : FULFILLMENT_PROXY;
+    const params = paymentParams(entry, { depositor: wallet.address, requestId, sourceAsset, fulfillmentProxy, maxSourceAmount: MAX_SOURCE_AMOUNT || undefined });
     await maybeApproveSource(params.maxSourceAmount);
     line("🎯", `Request ${requestId}: pay from ${endpointLabel(SOURCE_NETWORK, SOURCE_ASSET)}, at most ${formatAmount(params.maxSourceAmount)}`);
     const prepared = await client.preparePaymentRequest(params);
-    const problems = preparedProblems(prepared as unknown as PreparedRequest, entry);
+    const problems = preparedProblems(prepared as unknown as PreparedRequest, entry, { fulfillmentProxy });
     if (problems.length) throw new Error(`refusing to sign: ${problems.join("; ")}`);
     const signer = createSenderSigner(assetChainId(sourceAsset), { provider: "raw", privateKey, pinnedAddress: wallet.address });
     await signPaymentRequest(prepared, signer);
@@ -277,15 +361,14 @@ async function main(): Promise<number> {
     line("✍️", `Payment ${paymentId} submitted, requesting a transfer authorization`);
 
     // 4. Wait for the operator's transfer authorization.
+    // On a REQUEST_ID resume this is the deadline of this run's fresh prepare, later than the
+    // payment's own, so the validBefore bound in payMerchant is looser than it looks. The
+    // operator signs validBefore at the payment's own deadline, so an honest one stays inside it.
     const deadline = Date.parse((prepared as unknown as PreparedRequest).fulfillment_deadline as string);
     const status = await waitForAuthorization(client, paymentId, deadline);
     if (!status.fulfillment_authorization) {
       line("⚠️", `No transfer authorization: the payment is ${status.status}${status.error?.message ? ` (${status.error.message})` : ""}.`);
-      detail(
-        status.status === "refund_available"
-          ? "No operator delivered. The deposit can be refunded: the payment's status carries the refund signature."
-          : `Check it later under REQUEST_ID=${requestId}; don't pay again while it is pending.`,
-      );
+      detail(noAuthorizationAdvice(status.status));
       return 3;
     }
     line("🔏", "The settlement operator signed a transfer authorization to the merchant");
@@ -301,6 +384,10 @@ main().then(
   (code) => process.exit(code),
   (err: unknown) => {
     console.error(`Request ${requestId} did not complete: ${(err as Error).message}`);
+    if (depositPossible) {
+      console.error(`A deposit may have been taken. Re-run with REQUEST_ID=${requestId} to check it; don't pay again under a new request id.`);
+      process.exit(3);
+    }
     process.exit(1);
   },
 );

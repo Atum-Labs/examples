@@ -43,7 +43,7 @@ export interface EntryContext {
   network: string;
   /** The token the merchant must ask for on that chain. */
   asset: string;
-  /** The token's signing domain, from the chain. Undefined in a stub run, which has no chain. */
+  /** The token's signing domain, from the chain (a stub run's chain serves its own). When set, the offer must name it. */
   token?: TokenDomain;
   /** The settlement operator needs this long to take the deposit and sign the transfer. */
   minTimeoutSeconds: number;

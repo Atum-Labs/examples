@@ -6,6 +6,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
@@ -47,10 +49,85 @@ test("stub flow: 402 -> request a transfer authorization -> pay the merchant -> 
 });
 
 test("waits through pending status checks until the authorization arrives", async () => {
-  const { exitCode, output } = await runClient({ STUB_PENDING_CHECKS: "3" });
+  const { exitCode, output } = await runClient({ STUB_PENDING_ATTEMPTS: "3" });
   assert.equal(exitCode, 0, output);
   assert.match(output, /Deposit taken on Arbitrum Sepolia USDC/, output);
   assert.match(output, /Status: 200/, output);
+});
+
+test("a failed status check is retried rather than ending the run", async () => {
+  const { exitCode, output } = await runClient({ STUB_FAULTS: "status-503-once" });
+  assert.equal(exitCode, 0, output);
+  assert.match(output, /A status check failed \(.*\); still waiting/, output);
+  assert.match(output, /Merchant paid/, output);
+});
+
+test("an error after the submit exits 3 with the request id, never 1", async () => {
+  const { exitCode, output } = await runClient({ STUB_FAULTS: "clock-fails" });
+  assert.equal(exitCode, 3, output);
+  assert.match(output, /A deposit may have been taken\. Re-run with REQUEST_ID=pmt_[0-9a-f]+/, output);
+});
+
+test("a garbled payment response falls through to the chain, which says the merchant was paid", async () => {
+  const { exitCode, output } = await runClient({ STUB_FAULTS: "garbled-settle-header" });
+  assert.equal(exitCode, 0, output);
+  assert.match(output, /The transfer was used, so the merchant was paid in Base Sepolia USDC; its payment response didn't decode/, output);
+  assert.match(output, /Report delivered/, output);
+});
+
+test("a resource that isn't JSON is printed as text", async () => {
+  const { exitCode, output } = await runClient({ STUB_FAULTS: "text-resource" });
+  assert.equal(exitCode, 0, output);
+  assert.match(output, /Merchant paid/, output);
+  assert.match(output, /Report delivered as text\./, output);
+});
+
+test("resuming after the merchant used the transfer reports it paid, with no refund claim", async () => {
+  const { exitCode, output } = await runClient({ STUB_FAULTS: "already-paid", REQUEST_ID: "pmt_resumed" });
+  assert.equal(exitCode, 3, output);
+  assert.match(output, /already used: the merchant was paid/, output);
+  assert.doesNotMatch(output, /refunded|Sending the transfer authorization/, output);
+});
+
+test("a transfer the merchant's verify would refuse is held, not sent", async () => {
+  const { exitCode, output } = await runClient({ STUB_FAULTS: "verify-refuses" });
+  assert.equal(exitCode, 3, output);
+  assert.match(output, /the merchant's verify would refuse it \(invalid_exact_evm_insufficient_balance\)/, output);
+  assert.doesNotMatch(output, /Sending the transfer authorization/, output);
+});
+
+test("when the merchant refuses and the chain can't be read, the output makes no refund claim", async () => {
+  const { exitCode, output } = await runClient({ STUB_FAULTS: "merchant-refuses,used-read-fails" });
+  assert.equal(exitCode, 3, output);
+  assert.match(output, /reading whether the transfer was used failed/, output);
+  assert.match(output, /Re-run with REQUEST_ID=/, output);
+  assert.doesNotMatch(output, /refunded|transfer is unused/, output);
+});
+
+test("a failed payment is final: buying again needs a new request id", async () => {
+  const { exitCode, output } = await runClient({ STUB_END_STATUS: "failed" });
+  assert.equal(exitCode, 3, output);
+  assert.match(output, /The payment is final\. .* buying again needs a new request id/, output);
+  assert.doesNotMatch(output, /Check it later/, output);
+});
+
+test("a stub run never touches SOURCE_RPC_URL, even with a key set", async () => {
+  let calls = 0;
+  const rpc = createServer((_req, res) => {
+    calls += 1;
+    res.writeHead(500).end();
+  });
+  await new Promise<void>((resolve) => rpc.listen(0, "127.0.0.1", resolve));
+  try {
+    const { exitCode, output } = await runClient({
+      PRIVATE_KEY: `0x${"11".repeat(32)}`,
+      SOURCE_RPC_URL: `http://127.0.0.1:${(rpc.address() as AddressInfo).port}`,
+    });
+    assert.equal(exitCode, 0, output);
+    assert.equal(calls, 0, output);
+  } finally {
+    await new Promise<void>((resolve) => rpc.close(() => resolve()));
+  }
 });
 
 test("when no operator delivers, nothing is sent to the merchant and the refund is named", async () => {
@@ -75,4 +152,22 @@ test("real settlement refuses to start without a merchant", async () => {
   });
   assert.equal(exitCode, 1, output);
   assert.match(output, /MERCHANT_URL is required/, output);
+});
+
+test("real settlement refuses to start without a pinned fulfillment proxy", async () => {
+  const { exitCode, output } = await runClient({
+    USE_STUB_GATEWAY: "false",
+    PRIVATE_KEY: `0x${"11".repeat(32)}`,
+    MERCHANT_URL: "https://merchant.invalid/paid",
+    FULFILLMENT_PROXY: "",
+  });
+  assert.equal(exitCode, 1, output);
+  assert.match(output, /FULFILLMENT_PROXY is required for real settlement/, output);
+  assert.doesNotMatch(output, /Requesting resource/, output);
+});
+
+test("another source token needs its own cap", async () => {
+  const { exitCode, output } = await runClient({ SOURCE_ASSET: "0x000000000000000000000000000000000000dEaD", MAX_SOURCE_AMOUNT: "" });
+  assert.equal(exitCode, 1, output);
+  assert.match(output, /MAX_SOURCE_AMOUNT is required when SOURCE_ASSET is set/, output);
 });

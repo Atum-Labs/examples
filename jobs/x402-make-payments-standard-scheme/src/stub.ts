@@ -58,13 +58,46 @@ export const STUB_OFFER: AcceptEntry = {
   extra: { ...STUB_TOKEN },
 };
 
+/**
+ * A failure the stub can play, to reach the client's paths for an answer that isn't clean:
+ *
+ *   status-503-once        the first status check answers 503
+ *   verify-refuses         the merchant facilitator's verify refuses the transfer
+ *   merchant-refuses       the merchant answers 402 to a valid payment, leaving the transfer unused
+ *   garbled-settle-header  the merchant uses the transfer, but its PAYMENT-RESPONSE doesn't decode
+ *   text-resource          the merchant serves its resource as text/plain
+ *   already-paid           a resumed run: the payment exists, and the merchant already used its transfer
+ *   clock-fails            reading the merchant chain's clock fails
+ *   used-read-fails        reading whether the transfer was used fails, once it was sent to the merchant
+ */
+export type StubFault =
+  | "status-503-once"
+  | "verify-refuses"
+  | "merchant-refuses"
+  | "garbled-settle-header"
+  | "text-resource"
+  | "already-paid"
+  | "clock-fails"
+  | "used-read-fails";
+
 export interface StubOptions {
   /** The merchant's offer. Default: STUB_OFFER. */
   offer?: AcceptEntry;
   /** Status checks that report `pending` before the authorization appears. Default: 1. */
   pendingChecks?: number;
-  /** Never authorize: the payment ends `refund_available`, as when no operator can deliver. */
-  neverAuthorize?: boolean;
+  /** Never authorize: the payment ends with this status. `refund_available` is when no operator can deliver. */
+  endStatus?: "refund_available" | "refunding" | "refunded" | "failed";
+  faults?: StubFault[];
+}
+
+/** The stub's options from a stub run's environment. */
+export function stubOptionsFromEnv(env: NodeJS.ProcessEnv): StubOptions {
+  const endStatus = env.STUB_END_STATUS || (env.STUB_NEVER_AUTHORIZE === "true" ? "refund_available" : undefined);
+  return {
+    pendingChecks: Number(env.STUB_PENDING_ATTEMPTS ?? 1),
+    endStatus: endStatus as StubOptions["endStatus"],
+    faults: (env.STUB_FAULTS ?? "").split(",").map((f) => f.trim()).filter(Boolean) as StubFault[],
+  };
 }
 
 export interface Stub {
@@ -93,12 +126,22 @@ const decode = (value: string) => JSON.parse(Buffer.from(value, "base64").toStri
 export async function startStub(options: StubOptions = {}): Promise<Stub> {
   const offer = options.offer ?? STUB_OFFER;
   const pendingChecks = options.pendingChecks ?? 1;
+  const faults = new Set(options.faults ?? []);
   const operator = Wallet.createRandom();
   const usedNonces = new Set<string>();
   const submitted: string[] = [];
-  const payments = new Map<string, { requestId: string; checks: number; deadline: number; to: string; value: string; paid: boolean }>();
+  type StubPayment = { requestId: string; checks: number; deadline: number; to: string; value: string; paid: boolean; fa?: Awaited<ReturnType<typeof transferAuthorization>> };
+  const payments = new Map<string, StubPayment>();
   let merchantPaid = 0;
+  let paymentSent = false;
+  let statusFailures = faults.has("status-503-once") ? 1 : 0;
   let baseUrl = "";
+
+  /** The payment's one transfer authorization: the gateway hands back the same one on every status. */
+  async function authorizationOf(payment: StubPayment) {
+    payment.fa ??= await transferAuthorization(payment);
+    return payment.fa;
+  }
 
   async function transferAuthorization(payment: { deadline: number; to: string; value: string }) {
     const domain = { ...STUB_TOKEN, chainId: Number(STUB_NETWORK.split(":")[1]), verifyingContract: getAddress(STUB_ASSET) };
@@ -139,6 +182,7 @@ export async function startStub(options: StubOptions = {}): Promise<Stub> {
       res.writeHead(402, { "content-type": "application/json", "PAYMENT-REQUIRED": encode({ ...paymentRequired, error: reason }) });
       res.end(JSON.stringify({ error: reason }));
     };
+    paymentSent = true;
     const payment = decode(header) as { accepted: AcceptEntry; payload: { signature: string; authorization: Record<string, string> } };
     if (JSON.stringify(payment.accepted) !== JSON.stringify(offer)) return refuse("accepted does not match the offer");
     const { authorization, signature } = payment.payload;
@@ -149,13 +193,19 @@ export async function startStub(options: StubOptions = {}): Promise<Stub> {
     if (getAddress(authorization.to) !== getAddress(offer.payTo)) return refuse("invalid_exact_evm_payload_recipient_mismatch");
     if (authorization.value !== offer.amount) return refuse("invalid_exact_evm_payload_authorization_value");
     if (usedNonces.has(authorization.nonce)) return refuse("invalid_exact_evm_payload_authorization_nonce_used");
+    if (faults.has("merchant-refuses")) return refuse("the merchant's handler declined");
     usedNonces.add(authorization.nonce);
     merchantPaid += 1;
     for (const p of payments.values()) if (getAddress(p.to) === getAddress(authorization.to)) p.paid = true;
-    res.writeHead(200, {
-      "content-type": "application/json",
-      "PAYMENT-RESPONSE": encode({ success: true, transaction: `0x${"22".repeat(32)}`, network: offer.network, payer: authorization.from }),
-    });
+    const settle = faults.has("garbled-settle-header")
+      ? "not-a-settle-response"
+      : encode({ success: true, transaction: `0x${"22".repeat(32)}`, network: offer.network, payer: authorization.from });
+    if (faults.has("text-resource")) {
+      res.writeHead(200, { "content-type": "text/plain", "PAYMENT-RESPONSE": settle });
+      res.end("Payment received. Report delivered as text.");
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json", "PAYMENT-RESPONSE": settle });
     res.end(JSON.stringify({ status: "fulfilled", message: "Payment received. Report delivered.", report: { id: "rpt_acme_q3_2026", pages: 14 } }));
   }
 
@@ -178,30 +228,41 @@ export async function startStub(options: StubOptions = {}): Promise<Stub> {
       submitted.push(body.request_id);
       const existing = [...payments.entries()].find(([, p]) => p.requestId === body.request_id);
       if (existing) return send(200, { payment_id: existing[0], status: "pending", idempotent_replay: true });
-      payments.set(STUB_PAYMENT_ID, {
+      const payment: StubPayment = {
         requestId: body.request_id,
         checks: 0,
         deadline: Math.floor(Date.parse(body.fulfillment_deadline) / 1000),
         to: body.destination[0].account,
         value: body.fulfillment_amount,
         paid: false,
-      });
+      };
+      payments.set(STUB_PAYMENT_ID, payment);
+      if (faults.has("already-paid")) {
+        // As if an earlier run under this request id was cut off after the merchant used the transfer.
+        usedNonces.add(JSON.parse((await authorizationOf(payment)).authorization.message_prehash).message.nonce);
+        payment.paid = true;
+        return send(200, { payment_id: STUB_PAYMENT_ID, status: "completed", idempotent_replay: true });
+      }
       return send(200, { payment_id: STUB_PAYMENT_ID, status: "pending", idempotent_replay: false });
     }
     const status = url.pathname.match(/^\/v1\/payments\/([^/]+)\/status$/);
     if (req.method === "GET" && status) {
+      if (statusFailures > 0) {
+        statusFailures -= 1;
+        return send(503, { code: "SERVICE_UNAVAILABLE", message: "Service Unavailable" });
+      }
       const id = decodeURIComponent(status[1]);
       const payment = payments.get(id);
       if (!payment) return send(404, { code: "NOT_FOUND", message: `no payment ${id}` });
       payment.checks += 1;
       const deposit = { transaction_hash: `0x${"11".repeat(32)}`, chain_id: "eip155:421614" };
-      if (payment.checks <= pendingChecks) return send(200, { payment_id: id, status: "pending", transactions: { deposit } });
-      if (options.neverAuthorize) return send(200, { payment_id: id, status: "refund_available", transactions: { deposit } });
+      if (payment.checks <= pendingChecks && !payment.paid) return send(200, { payment_id: id, status: "pending", transactions: { deposit } });
+      if (options.endStatus) return send(200, { payment_id: id, status: options.endStatus, transactions: { deposit } });
       return send(200, {
         payment_id: id,
         status: payment.paid ? "completed" : "pending",
         transactions: { deposit },
-        fulfillment_authorization: await transferAuthorization(payment),
+        fulfillment_authorization: await authorizationOf(payment),
       });
     }
     send(404, { code: "NOT_FOUND", message: `stub serves no ${req.method} ${url.pathname}` });
@@ -217,12 +278,23 @@ export async function startStub(options: StubOptions = {}): Promise<Stub> {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
-  // No chain in a stub run: the merchant above does the offline part of the verify itself.
+  // No chain in a stub run: the merchant above does the offline part of the verify itself, and
+  // this verify answers only what needs the chain, a used nonce.
   const chain: MerchantChain = {
     tokenDomain: async () => ({ ...STUB_TOKEN }),
-    now: async () => Math.floor(Date.now() / 1000),
-    verify: async () => ({ isValid: true }),
-    authorizationUsed: async (_asset, _from, nonce) => usedNonces.has(nonce),
+    now: async () => {
+      if (faults.has("clock-fails")) throw new Error("the RPC could not read the latest block");
+      return Math.floor(Date.now() / 1000);
+    },
+    verify: async (payload) => {
+      if (faults.has("verify-refuses")) return { isValid: false, invalidReason: "invalid_exact_evm_insufficient_balance" };
+      const { nonce } = (payload as { payload: { authorization: { nonce: string } } }).payload.authorization;
+      return usedNonces.has(nonce) ? { isValid: false, invalidReason: "invalid_exact_evm_nonce_already_used" } : { isValid: true };
+    },
+    authorizationUsed: async (_asset, _from, nonce) => {
+      if (faults.has("used-read-fails") && paymentSent) throw new Error("the RPC could not read authorizationState");
+      return usedNonces.has(nonce);
+    },
   };
 
   return {
