@@ -58,7 +58,7 @@ This example is designed to work alongside [`x402-accept-payments`](../x402-acce
 
 ## Prerequisites
 
-- **Node.js 20+** — includes npm.
+- [Node.js 22+](../README.md#nodejs) (see the shared guide for minimum patch versions).
 - **A funded testnet wallet** — only for a real (non-stub) settlement: it needs the source token plus a little gas on the source chain. The client grants the Permit2 approval itself, so there is no manual approval step. Not needed against the merchant's default stub.
 
 ## Quickstart
