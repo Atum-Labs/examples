@@ -1,0 +1,15 @@
+{
+  "mode": "settle-fails",
+  "status": 402,
+  "headers": {
+    "connection": "keep-alive",
+    "content-length": "2",
+    "content-type": "application/json; charset=utf-8",
+    "date": "Thu, 19 Nov 2026 11:48:46 GMT",
+    "etag": "W/\"12-PPelB8UJgXbydpGg23Qswr7aVfU\"",
+    "keep-alive": "timeout=5",
+    "payment-response": "eyJzdWNjZXNzIjpmYWxzZSwiZXJyb3JSZWFzb24iOiJpbnZhbGlkX2V4YWN0X2V2bV90cmFuc2FjdGlvbl9mYWlsZWQiLCJ0cmFuc2FjdGlvbiI6IjB4YWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYiIsIm5ldHdvcmsiOiJlaXAxNTU6ODQ1MyIsInBheWVyIjoiMHhkODlFM0E0NjJjRTc1MGZhOEI1NzcyNjdDQUU3NTQwOTk4NEI1ZUZGIn0=",
+    "x-powered-by": "Express"
+  },
+  "body": "{}"
+}

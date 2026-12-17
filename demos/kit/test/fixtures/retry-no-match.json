@@ -1,0 +1,15 @@
+{
+  "mode": "no-match",
+  "status": 402,
+  "headers": {
+    "connection": "keep-alive",
+    "content-length": "2",
+    "content-type": "application/json; charset=utf-8",
+    "date": "Thu, 19 Nov 2026 11:48:46 GMT",
+    "etag": "W/\"2-vyGp6PvFo4RvsFtPoIWeCReyIC8\"",
+    "keep-alive": "timeout=5",
+    "payment-required": "eyJ4NDAyVmVyc2lvbiI6MiwiZXJyb3IiOiJObyBtYXRjaGluZyBwYXltZW50IHJlcXVpcmVtZW50cyIsInJlc291cmNlIjp7InVybCI6Imh0dHA6Ly8xMjcuMC4wLjE6NTY0ODUvcGFpZCIsImRlc2NyaXB0aW9uIjoicmVoZWFyc2FsIG1lcmNoYW50IiwibWltZVR5cGUiOiIifSwiYWNjZXB0cyI6W3sic2NoZW1lIjoiZXhhY3QiLCJuZXR3b3JrIjoiZWlwMTU1Ojg0NTMiLCJhbW91bnQiOiI1MDAwIiwiYXNzZXQiOiIweDgzMzU4OWZDRDZlRGI2RTA4ZjRjN0MzMkQ0ZjcxYjU0YmRBMDI5MTMiLCJwYXlUbyI6IjB4YzMyN0QwYUViNWY2NUI1MTRiMTkzYjVlNUE5NWNDNkY0MDYwODE1ZiIsIm1heFRpbWVvdXRTZWNvbmRzIjo2MDAsImV4dHJhIjp7Im5hbWUiOiJVU0QgQ29pbiIsInZlcnNpb24iOiIyIn19XX0=",
+    "x-powered-by": "Express"
+  },
+  "body": "{}"
+}

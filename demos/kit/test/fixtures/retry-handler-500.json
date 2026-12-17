@@ -1,0 +1,14 @@
+{
+  "mode": "handler-500",
+  "status": 500,
+  "headers": {
+    "connection": "keep-alive",
+    "content-length": "16",
+    "content-type": "application/json; charset=utf-8",
+    "date": "Thu, 19 Nov 2026 11:48:46 GMT",
+    "etag": "W/\"10-00cM8kbSMUKZ12wqlCxoPU1vRVY\"",
+    "keep-alive": "timeout=5",
+    "x-powered-by": "Express"
+  },
+  "body": "{\"error\":\"boom\"}"
+}

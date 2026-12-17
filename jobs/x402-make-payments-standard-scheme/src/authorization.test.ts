@@ -75,6 +75,13 @@ test("an exact USDC offer that names its signing domain can be paid", () => {
   assert.deepEqual(entryProblems(STUB_OFFER, CTX), []);
 });
 
+test("an offer whose payTo is not an address is refused with a fixed message", () => {
+  const payTo = `not-an-address ${"x".repeat(500)}`;
+  const problems = entryProblems({ ...STUB_OFFER, payTo }, CTX).join();
+  assert.match(problems, /payTo is not an EVM address/);
+  assert.doesNotMatch(problems, /not-an-address/);
+});
+
 test("an offer without extra.name and extra.version is refused before anything is signed", () => {
   const { extra: _extra, ...bare } = STUB_OFFER;
   assert.match(entryProblems(bare, CTX).join(), /signing domain/);
