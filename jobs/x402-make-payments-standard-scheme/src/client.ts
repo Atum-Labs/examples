@@ -87,7 +87,14 @@ if (MAX_SOURCE_AMOUNT && !/^[0-9]+$/.test(MAX_SOURCE_AMOUNT)) {
 }
 
 const privateKey = PRIVATE_KEY || ethers.Wallet.createRandom().privateKey;
-const wallet = new ethers.Wallet(privateKey);
+// ethers' error can quote the key, so it is not printed.
+const wallet = (() => {
+  try {
+    return new ethers.Wallet(privateKey);
+  } catch {
+    return configError("PRIVATE_KEY is not a valid private key.");
+  }
+})();
 
 // Names this payment. Re-running under the same id resolves onto the same payment instead of
 // taking a second deposit, which is how an interrupted run is resumed:
