@@ -117,6 +117,23 @@ export function openRun(dir) {
     has(name) {
       return existsSync(file(name));
     },
+    /**
+     * Saves `data` as `name` unless `keepSaved` says the file already there must stay, and returns
+     * whether it saved. The check and the write happen under the run's lock: two processes may write it.
+     */
+    async saveUnless(name, data, keepSaved) {
+      return withRunLock(this, () => {
+        let saved;
+        try {
+          saved = this.has(name) ? this.read(name) : undefined;
+        } catch {
+          // Unreadable: nothing worth keeping.
+        }
+        if (saved !== undefined && keepSaved(saved)) return false;
+        this.save(name, data);
+        return true;
+      });
+    },
     /** The process driving this run (set by takeRun), written into its heartbeat. */
     driver: undefined,
     beat() {

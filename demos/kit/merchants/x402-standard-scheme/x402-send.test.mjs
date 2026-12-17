@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { openRun } from '../../runs/run-record.mjs';
 import { sendAuthorization, readOnlyVerifier as verifierOn, preSendVerify } from './x402-send.mjs';
 import { buildPayment } from './x402-merchant.mjs';
 import { sentBefore, SENDING_EVENT } from '../../runs/run-rules.mjs';
@@ -27,7 +30,13 @@ function stubChain({ verifyRounds = [[async () => ({ isValid: true })]], blockTi
 
 function recorder() {
   const events = [];
-  return { events, event: (name, data) => events.push({ name, ...data }), markSending: async (data) => events.push({ name: SENDING_EVENT, ...data }), save: () => {} };
+  return {
+    events,
+    event: (name, data) => events.push({ name, ...data }),
+    markSending: async (data) => events.push({ name: SENDING_EVENT, ...data }),
+    save: () => {},
+    async saveUnless(name, data) { this.save(name, data); return true; },
+  };
 }
 
 async function setup(over = {}) {
@@ -73,6 +82,21 @@ for (const declared of [false, true]) {
     assert.ok(sent < 40, 'the rest of the body was never read');
   });
 }
+
+// A process that stalled after markSending and the resume that took over both send; the authorization settles once.
+test('a refused send never replaces the paid answer saved in the run, whichever send answers first', async () => {
+  const paidBody = JSON.parse(readFileSync(new URL('../../test/fixtures/retry-ok.json', import.meta.url), 'utf8')).body;
+  for (const order of [['ok', 'settle-fails'], ['settle-fails', 'ok']]) {
+    const run = openRun(mkdtempSync(path.join(tmpdir(), 'kit-answer-')));
+    for (const mode of order) {
+      const { args } = await setup({ chain: stubChain({ used: true }), run, fetchImpl: async () => stockAnswer(mode) });
+      const result = await sendAuthorization(args);
+      assert.equal(result.authorizationUsed, true);
+      assert.equal(result.kind === 'paid', mode === 'ok', `${order}: ${mode}`);
+    }
+    assert.equal(run.read('retry-answer.json').body, paidBody, `${order}: the paid answer is kept`);
+  }
+});
 
 test('sendAuthorization sends the payment once checks and verify pass', async () => {
   const sent = [];

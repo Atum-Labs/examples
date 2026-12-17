@@ -179,8 +179,11 @@ export async function sendAuthorization({ fa, paymentRequired, entry, url, margi
     const res = await fetchImpl(url, { headers: built.headers, redirect: 'manual', signal: AbortSignal.timeout(merchantTimeoutMs({ validBefore: message.validBefore, blockTime: sendBlockTime })) });
     const { text, over } = await readCapped(res, PAID_ANSWER_MAX_BYTES);
     const answer = { status: res.status, headers: Object.fromEntries(res.headers), body: text, ...(over && { truncated: true }) };
-    run.save('retry-answer.json', answer);
     verdict = classifyRetry(answer);
+    // A process that stalled after markSending and the resume that took over can both send this
+    // authorization; it settles once. The refused send's answer must not replace the paid one, which
+    // holds the resource: fetching it again would pay again.
+    await run.saveUnless('retry-answer.json', answer, (saved) => verdict.kind !== 'paid' && classifyRetry(saved).kind === 'paid');
   } catch (err) {
     // The merchant may have the payment and may still submit it: read the chain, never resend blind.
     verdict = { kind: 'unclear', reason: err.message };
