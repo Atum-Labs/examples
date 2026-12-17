@@ -121,6 +121,17 @@ test("resuming with an incomplete config exits 3 with the request id", async () 
   assert.match(output, /REQUEST_ID=pmt_resumed may already have taken a deposit/, output);
 });
 
+test("an invalid key exits 3 with the request id when resuming, 1 on a fresh run", async () => {
+  const resumed = await runClient({ REQUEST_ID: "pmt_resumed", PRIVATE_KEY: "not-a-key" });
+  assert.equal(resumed.exitCode, 3, resumed.output);
+  assert.match(resumed.output, /PRIVATE_KEY is not a valid private key/, resumed.output);
+  assert.match(resumed.output, /REQUEST_ID=pmt_resumed may already have taken a deposit/, resumed.output);
+  assert.doesNotMatch(resumed.output, /not-a-key/, resumed.output);
+  const fresh = await runClient({ PRIVATE_KEY: "not-a-key" });
+  assert.equal(fresh.exitCode, 1, fresh.output);
+  assert.match(fresh.output, /PRIVATE_KEY is not a valid private key/, fresh.output);
+});
+
 test("a response cut off before the resource arrives exits 3, not 0", async () => {
   const { exitCode, output } = await runClient({ STUB_FAULTS: "body-cut" });
   assert.equal(exitCode, 3, output);
