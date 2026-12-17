@@ -68,6 +68,22 @@ test("an error after the submit exits 3 with the request id, never 1", async () 
   assert.match(output, /A deposit may have been taken\. Re-run with REQUEST_ID=pmt_[0-9a-f]+/, output);
 });
 
+test("a refused submit exits 1 only when the gateway says the request id is unused", async () => {
+  const cases: [Record<string, string>, number][] = [
+    [{ STUB_FAULTS: "submit-refuses" }, 1],
+    [{ STUB_FAULTS: "submit-refuses-bare" }, 3],
+    [{ STUB_FAULTS: "submit-refuses-payment" }, 3],
+    [{ STUB_FAULTS: "submit-fails" }, 3],
+    [{ STUB_FAULTS: "submit-refuses", REQUEST_ID: "pmt_resumed" }, 3],
+  ];
+  for (const [env, expected] of cases) {
+    const { exitCode, output } = await runClient(env);
+    assert.equal(exitCode, expected, `${JSON.stringify(env)}\n${output}`);
+    assert.match(output, /the gateway refused the payment/, output);
+    if (expected === 3) assert.match(output, /Re-run with REQUEST_ID=pmt_[0-9a-z_]+|re-run with the same REQUEST_ID/i, output);
+  }
+});
+
 test("a garbled payment response falls through to the chain, which says the merchant was paid", async () => {
   const { exitCode, output } = await runClient({ STUB_FAULTS: "garbled-settle-header" });
   assert.equal(exitCode, 0, output);

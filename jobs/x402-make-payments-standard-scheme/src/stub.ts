@@ -70,6 +70,10 @@ export const STUB_OFFER: AcceptEntry = {
  *   already-paid           a resumed run: the payment exists, and the merchant already used its transfer
  *   clock-fails            reading the merchant chain's clock fails
  *   used-read-fails        reading whether the transfer was used fails, once it was sent to the merchant
+ *   submit-refuses         the submit answers 400 and says the request id is unused
+ *   submit-refuses-bare    the submit answers 400 without saying whether the request id is unused
+ *   submit-refuses-payment the submit answers 400 naming a payment it created
+ *   submit-fails           the submit answers 500, as after recording the payment
  */
 export type StubFault =
   | "status-503-once"
@@ -80,7 +84,11 @@ export type StubFault =
   | "body-cut"
   | "already-paid"
   | "clock-fails"
-  | "used-read-fails";
+  | "used-read-fails"
+  | "submit-refuses"
+  | "submit-refuses-bare"
+  | "submit-refuses-payment"
+  | "submit-fails";
 
 export interface StubOptions {
   /** The merchant's offer. Default: STUB_OFFER. */
@@ -234,6 +242,11 @@ export async function startStub(options: StubOptions = {}): Promise<Stub> {
       }
       const body = JSON.parse(raw) as { request_id: string; fulfillment_deadline: string; fulfillment_amount: string; destination: { account: string }[] };
       submitted.push(body.request_id);
+      const refusal = { code: "INVALID_REQUEST", message: "the stub refuses this payment" };
+      if (faults.has("submit-refuses")) return send(400, { ...refusal, request_id_reusable: true });
+      if (faults.has("submit-refuses-bare")) return send(400, refusal);
+      if (faults.has("submit-refuses-payment")) return send(400, { ...refusal, payment_id: STUB_PAYMENT_ID, request_id_reusable: false });
+      if (faults.has("submit-fails")) return send(500, { code: "INTERNAL_ERROR", message: "the stub failed after recording the payment" });
       const existing = [...payments.entries()].find(([, p]) => p.requestId === body.request_id);
       if (existing) return send(200, { payment_id: existing[0], status: "pending", idempotent_replay: true });
       const payment: StubPayment = {

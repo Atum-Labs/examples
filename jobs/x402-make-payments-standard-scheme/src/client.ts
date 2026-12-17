@@ -99,7 +99,8 @@ const requestId = REQUEST_ID || `pmt_${randomBytes(10).toString("hex")}`;
 
 // Whether a deposit may exist under this request id. Exit 1 promises that none does, and a script
 // that trusts it pays again under a new id, so it is true from the submit on (and from the start
-// when resuming), and false again only when the gateway refuses a new payment.
+// when resuming), and false again only when the gateway refuses a new payment and says its
+// request id is still unused.
 let depositPossible = Boolean(REQUEST_ID);
 
 /**
@@ -152,7 +153,11 @@ async function submit(client: PaymentGatewayClient, request: unknown): Promise<s
     if (isGatewayTimeoutError(error)) throw new Error("submit timed out; the payment may still have been accepted");
     const gw = getErrorResponse(error);
     if (!gw) throw error;
-    if (!REQUEST_ID) depositPossible = false;
+    // Only a refusal that names no payment and says the request id is unused (absent means
+    // undetermined) proves nothing was written; any other answer may follow a created payment.
+    const status = (error as { status?: number }).status ?? 0;
+    const unused = [400, 401, 403, 422].includes(status) && !gw.payment_id && gw.request_id_reusable === true;
+    if (!REQUEST_ID && unused) depositPossible = false;
     throw new Error(`the gateway refused the payment: ${gw.code}: ${gw.message}`);
   }
 }
