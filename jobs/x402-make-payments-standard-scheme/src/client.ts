@@ -378,14 +378,15 @@ async function main(): Promise<number> {
 
     // 3. Prepare a payment that requests a transfer authorization, check it, sign, submit.
     const sourceAsset = `${SOURCE_NETWORK}/erc20:${SOURCE_ASSET}`;
-    // The stub serves its own proxy; a real run names the one it was given.
-    const fulfillmentProxy = stub ? undefined : FULFILLMENT_PROXY;
+    // A real run always has one (checked at start); a stub run without one uses the stub's default.
+    const fulfillmentProxy = FULFILLMENT_PROXY || undefined;
     const params = paymentParams(entry, { depositor: wallet.address, requestId, sourceAsset, fulfillmentProxy, maxSourceAmount: MAX_SOURCE_AMOUNT || undefined });
     await maybeApproveSource(params.maxSourceAmount);
     line("🎯", `Request ${requestId}: pay from ${endpointLabel(SOURCE_NETWORK, SOURCE_ASSET)}, at most ${formatAmount(params.maxSourceAmount)}`);
     const prepared = await client.preparePaymentRequest(params);
     const problems = preparedProblems(prepared as unknown as PreparedRequest, entry, { fulfillmentProxy });
     if (problems.length) throw new Error(`refusing to sign: ${problems.join("; ")}`);
+    detail(`Fulfillment proxy: ${(prepared as unknown as PreparedRequest).fulfillment_proxy}`);
     const signer = createSenderSigner(assetChainId(sourceAsset), { provider: "raw", privateKey, pinnedAddress: wallet.address });
     await signPaymentRequest(prepared, signer);
     const paymentId = await submit(client, prepared);

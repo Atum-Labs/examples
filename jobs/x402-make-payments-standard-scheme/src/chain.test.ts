@@ -16,13 +16,21 @@ import { STUB_OFFER } from "./stub.js";
 // Over a real http transport, so viem maps the RPC's answers as it does against a node. A raw custom
 // transport would skip that mapping, and with it the line between a revert and a failing RPC.
 
-async function failingRpc(): Promise<{ url: string; close: () => Promise<void> }> {
+/**
+ * An RPC that fails every call, or only calls to `method`. The others answer as for a deployed
+ * token and a payer with no code.
+ */
+async function failingRpc(method?: string): Promise<{ url: string; close: () => Promise<void> }> {
   const server = createServer((req, res) => {
     let raw = "";
     req.on("data", (c: Buffer) => (raw += c.toString()));
     req.on("end", () => {
-      const body = JSON.parse(raw) as { id: number } | { id: number }[];
-      const answer = (call: { id: number }) => ({ jsonrpc: "2.0", id: call.id, error: { code: -32603, message: "upstream unavailable" } });
+      type Call = { id: number; method: string; params: unknown[] };
+      const body = JSON.parse(raw) as Call | Call[];
+      const answer = (call: Call) =>
+        method && call.method !== method
+          ? { jsonrpc: "2.0", id: call.id, result: call.method === "eth_getCode" && getAddress(call.params[0] as string) === getAddress(STUB_OFFER.asset) ? "0x6080" : "0x" }
+          : { jsonrpc: "2.0", id: call.id, error: { code: -32603, message: "upstream unavailable" } };
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify(Array.isArray(body) ? body.map(answer) : answer(body)));
     });
@@ -69,6 +77,17 @@ async function signedPayment() {
 
 test("the verify throws when the RPC fails, instead of answering that the merchant would refuse", async () => {
   const rpc = await failingRpc();
+  try {
+    const client = createPublicClient({ transport: http(rpc.url, { retryCount: 0 }) }) as PublicClient;
+    const verify = stockVerifier(client, STUB_OFFER.network);
+    await assert.rejects(verify(await signedPayment(), STUB_OFFER), /the RPC could not answer the verify/);
+  } finally {
+    await rpc.close();
+  }
+});
+
+test("the verify throws when only the contract reads fail", async () => {
+  const rpc = await failingRpc("eth_call");
   try {
     const client = createPublicClient({ transport: http(rpc.url, { retryCount: 0 }) }) as PublicClient;
     const verify = stockVerifier(client, STUB_OFFER.network);

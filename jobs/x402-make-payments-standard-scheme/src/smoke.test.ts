@@ -132,6 +132,32 @@ test("an invalid key exits 3 with the request id when resuming, 1 on a fresh run
   assert.match(fresh.output, /PRIVATE_KEY is not a valid private key/, fresh.output);
 });
 
+test("the payment names the given fulfillment proxy and source cap", async () => {
+  const proxy = "0x0000000000000000000000000000000000000007";
+  const { exitCode, output } = await runClient({ FULFILLMENT_PROXY: proxy, MAX_SOURCE_AMOUNT: "20000" });
+  assert.equal(exitCode, 0, output);
+  assert.match(output, /at most 0\.02\b/, output);
+  assert.match(output, new RegExp(`Fulfillment proxy: ${proxy}`, "i"), output);
+});
+
+test("a fresh run that can't pay exits 1 before anything is signed", async () => {
+  const badCap = await runClient({ MAX_SOURCE_AMOUNT: "1e3" });
+  assert.equal(badCap.exitCode, 1, badCap.output);
+  assert.match(badCap.output, /MAX_SOURCE_AMOUNT 1e3 is not an integer/, badCap.output);
+  const refused = await runClient({ MAX_AMOUNT: "1" });
+  assert.equal(refused.exitCode, 1, refused.output);
+  assert.match(refused.output, /Nothing was signed or deposited/, refused.output);
+});
+
+test("a merchant that refuses or fails after the transfer is sent exits 3", async () => {
+  const refused = await runClient({ STUB_FAULTS: "merchant-refuses" });
+  assert.equal(refused.exitCode, 3, refused.output);
+  assert.match(refused.output, /The merchant refused or did not answer \(402\), and the transfer is unused/, refused.output);
+  const failed = await runClient({ STUB_FAULTS: "merchant-fails" });
+  assert.equal(failed.exitCode, 3, failed.output);
+  assert.match(failed.output, /The transfer was used, so the merchant was paid, but it answered 500/, failed.output);
+});
+
 test("a response cut off before the resource arrives exits 3, not 0", async () => {
   const { exitCode, output } = await runClient({ STUB_FAULTS: "body-cut" });
   assert.equal(exitCode, 3, output);

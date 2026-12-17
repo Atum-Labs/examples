@@ -64,6 +64,7 @@ export const STUB_OFFER: AcceptEntry = {
  *   status-503-once        the first status check answers 503
  *   verify-refuses         the merchant facilitator's verify refuses the transfer
  *   merchant-refuses       the merchant answers 402 to a valid payment, leaving the transfer unused
+ *   merchant-fails         the merchant uses the transfer, then answers 500
  *   garbled-settle-header  the merchant uses the transfer, but its PAYMENT-RESPONSE doesn't decode
  *   text-resource          the merchant serves its resource as text/plain
  *   body-cut               the merchant uses the transfer and answers 200, then drops the connection mid-body
@@ -79,6 +80,7 @@ export type StubFault =
   | "status-503-once"
   | "verify-refuses"
   | "merchant-refuses"
+  | "merchant-fails"
   | "garbled-settle-header"
   | "text-resource"
   | "body-cut"
@@ -207,6 +209,11 @@ export async function startStub(options: StubOptions = {}): Promise<Stub> {
     usedNonces.add(authorization.nonce);
     merchantPaid += 1;
     for (const p of payments.values()) if (getAddress(p.to) === getAddress(authorization.to)) p.paid = true;
+    if (faults.has("merchant-fails")) {
+      res.writeHead(500, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "the merchant's handler failed" }));
+      return;
+    }
     const settle = faults.has("garbled-settle-header")
       ? "not-a-settle-response"
       : encode({ success: true, transaction: `0x${"22".repeat(32)}`, network: offer.network, payer: authorization.from });
