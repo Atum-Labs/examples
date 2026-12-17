@@ -13,12 +13,12 @@ An example x402 client that uses Atum to pay an [x402](https://x402.org) merchan
 The payment requests a transfer authorization. In an ordinary Atum payment the settlement operator pays the merchant itself. Here it signs a transfer of its own tokens to the merchant instead, and the payer delivers that transfer as its x402 payment.
 
 1. **Ask the merchant.** The client requests the resource and gets `402 Payment Required` with the merchant's offers.
-2. **Pick an offer.** It takes the first offer the operator's transfer can pay ([`src/entry.ts`](src/entry.ts)), and refuses before signing anything if there is none.
+2. **Pick an offer.** It takes the first offer the settlement operator's transfer can pay ([`src/entry.ts`](src/entry.ts)), and refuses before signing anything if there is none.
 3. **Request a transfer authorization.** It prepares an Atum payment whose executor asks for a transfer authorization rather than a payout, checks the prepared request pays the merchant's `payTo` the merchant's amount, signs the deposit, and submits it ([`src/authorization.ts`](src/authorization.ts)).
 4. **Wait for the transfer authorization.** The settlement operator takes the deposit into the settlement vault, then signs an EIP-3009 `transferWithAuthorization` of its own USDC to the merchant. It appears on the payment's status.
 5. **Pay the merchant.** The client checks the transfer (recipient, amount, signature, time left), runs the merchant facilitator's own verify on it ([`src/chain.ts`](src/chain.ts)), and retries the request with it as the x402 payment. The merchant's facilitator submits the transfer, and the merchant returns the resource.
 
-Once the merchant's chain finalizes the transfer, the settlement vault releases the deposit to the operator, and the payment becomes `completed`. The merchant is paid at step 5 and waits for nothing.
+Once the merchant's chain finalizes the transfer, the settlement vault releases the deposit to the settlement operator, and the payment becomes `completed`. The merchant is paid at step 5 and waits for nothing.
 
 If the transfer authorization is never used, it expires at the payment's fulfillment deadline. The payment then ends `refund_available`, and the deposit can be refunded to the payer.
 
@@ -56,11 +56,11 @@ A stub run needs no `.env`. It starts an in-process Atum gateway and a standard 
 Status: 200
 ```
 
-The stub gateway checks the payer's signature on the request, and the stub merchant checks the operator's signature, recipient, and amount on the transfer. A stub run never touches a chain, even with `SOURCE_RPC_URL` and `PRIVATE_KEY` set. To see other outcomes:
+The stub gateway checks the payer's signature on the request, and the stub merchant checks the settlement operator's signature, recipient, and amount on the transfer. A stub run never touches a chain, even with `SOURCE_RPC_URL` and `PRIVATE_KEY` set. To see other outcomes:
 
 | Variable | What the stub does |
 |---|---|
-| `STUB_NEVER_AUTHORIZE=true` | No operator delivers: the payment ends `refund_available`. |
+| `STUB_NEVER_AUTHORIZE=true` | No settlement operator delivers: the payment ends `refund_available`. |
 | `STUB_END_STATUS` | The payment ends with this status instead (`failed`, `refunded`, `refunding`). |
 | `STUB_PENDING_ATTEMPTS` | Status checks that answer `pending` before the authorization appears. Default: `1`. |
 | `STUB_FAULTS` | Comma-separated failures to play, listed in [`src/stub.ts`](src/stub.ts), such as `status-503-once` or `already-paid`. |

@@ -10,7 +10,7 @@ import type { AcceptEntry, PaymentRequired } from "./entry.js";
 // Requesting a transfer authorization.
 //
 // In an ordinary Atum payment the settlement operator pays the merchant itself. Here the
-// payment asks it not to: the operator takes the payer's deposit as usual, then signs a
+// payment asks it not to: the settlement operator takes the payer's deposit as usual, then signs a
 // transfer of its own tokens to the merchant (EIP-3009 transferWithAuthorization) and returns
 // it. The payer hands that transfer to the merchant as its x402 payment, and the merchant's
 // facilitator submits it like any other. The merchant never learns Atum was involved.
@@ -86,7 +86,7 @@ const sameAddress = (a: string, b: string) => getAddress(a) === getAddress(b);
 
 /**
  * Why the prepared request should not be signed, or an empty list. Without the executor, the
- * operator would pay the merchant directly and no transfer authorization would come back, so
+ * settlement operator would pay the merchant directly and no transfer authorization would come back, so
  * the merchant would be paid while this request went unserved. With `fulfillmentProxy`, the
  * request must name that proxy.
  */
@@ -125,7 +125,7 @@ export interface FulfillmentAuthorization {
   evidence?: { transaction_id: string; log_index: number };
 }
 
-/** The EIP-712 TransferWithAuthorization the operator signed. */
+/** The EIP-712 TransferWithAuthorization the settlement operator signed. */
 export interface SignedTransfer {
   domain: { name: string; version: string; chainId: number | string; verifyingContract: string };
   types: Record<string, { name: string; type: string }[]>;
@@ -188,7 +188,7 @@ export function authorizationProblems(
 }
 
 /**
- * The x402 payment for `entry`, carrying the operator's transfer, built by the stock x402
+ * The x402 payment for `entry`, carrying the settlement operator's transfer, built by the stock x402
  * client so `accepted`, `resource` and `extensions` come out as a stock merchant expects.
  * `accepted` must be the merchant's offer exactly as sent: the merchant compares it field
  * for field.

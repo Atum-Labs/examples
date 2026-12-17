@@ -16,7 +16,7 @@ import type { MerchantChain } from "./chain.js";
 //   /paid         a standard x402 merchant: answers 402 with one `exact` offer, and serves
 //                 the resource once a payment's transfer checks out. It knows nothing of Atum.
 //   /v1/...       the Atum gateway: chain defaults, payment submit, and payment status. The
-//                 status carries a transfer authorization signed by a throwaway operator key.
+//                 status carries a transfer authorization signed by a throwaway settlement operator key.
 //
 // It checks what can be checked offline (the payer's signed request, the transfer's
 // signature, recipient and amount) and nothing that needs a chain. Contract addresses are
@@ -97,7 +97,7 @@ export interface StubOptions {
   offer?: AcceptEntry;
   /** Status checks that report `pending` before the authorization appears. Default: 1. */
   pendingChecks?: number;
-  /** Never authorize: the payment ends with this status. `refund_available` is when no operator can deliver. */
+  /** Never authorize: the payment ends with this status. `refund_available` is when no settlement operator can deliver. */
   endStatus?: "refund_available" | "refunding" | "refunded" | "failed";
   faults?: StubFault[];
 }

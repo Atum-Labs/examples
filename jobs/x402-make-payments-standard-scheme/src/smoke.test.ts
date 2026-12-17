@@ -208,7 +208,7 @@ test("a stub run never touches SOURCE_RPC_URL, even with a key set", async () =>
   }
 });
 
-test("when no operator delivers, nothing is sent to the merchant and the refund is named", async () => {
+test("when no settlement operator delivers, nothing is sent to the merchant and the refund is named", async () => {
   const { exitCode, output } = await runClient({ STUB_NEVER_AUTHORIZE: "true" });
   assert.equal(exitCode, 3, output);
   assert.match(output, /No transfer authorization: the payment is refund_available/, output);

@@ -8,7 +8,7 @@
 // The merchant is paid by a transfer the settlement operator signs from its own tokens
 // (EIP-3009 transferWithAuthorization), and the merchant's facilitator verifies that transfer
 // exactly as it verifies any buyer's. So the offer has to be one that transfer satisfies: the
-// `exact` scheme, the token on the chain the operator pays from, and the token's own signing
+// `exact` scheme, the token on the chain the settlement operator pays from, and the token's own signing
 // domain. An offer that fails here would be refused by the merchant AFTER the deposit was
 // taken, so refuse it now, while nothing has moved.
 
@@ -69,7 +69,7 @@ export function entryProblems(
   }
 
   const extra = entry.extra ?? {};
-  // The operator signs an EIP-3009 transfer; an offer that asks for Permit2 needs a different one.
+  // The settlement operator signs an EIP-3009 transfer; an offer that asks for Permit2 needs a different one.
   if (extra.assetTransferMethod !== undefined && extra.assetTransferMethod !== "eip3009") {
     problems.push(`extra.assetTransferMethod is ${String(extra.assetTransferMethod)}, not eip3009`);
   }

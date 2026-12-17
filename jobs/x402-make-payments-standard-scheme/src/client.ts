@@ -111,7 +111,7 @@ const requestId = REQUEST_ID || `pmt_${randomBytes(10).toString("hex")}`;
 let depositPossible = Boolean(REQUEST_ID);
 
 /**
- * Plain http lets anyone on the path rewrite the 402's payTo and take the operator's transfer.
+ * Plain http lets anyone on the path rewrite the 402's payTo and take the settlement operator's transfer.
  * Loopback stays allowed for a local merchant.
  */
 function merchantUrlProblem(url: string): string | undefined {
@@ -177,7 +177,7 @@ interface PaymentStatus {
 }
 
 /**
- * Waits for the settlement operator's transfer authorization. It comes once the operator has
+ * Waits for the settlement operator's transfer authorization. It comes once the settlement operator has
  * taken the deposit and recorded the authorization on chain. Stops early on a status after
  * which none will come.
  */
@@ -314,7 +314,7 @@ function deliverResource(status: number, body: string | undefined): number {
 function noAuthorizationAdvice(status: string): string {
   switch (status) {
     case "refund_available":
-      return "No operator delivered. The deposit can be refunded: the payment's status carries the refund signature.";
+      return "No settlement operator delivered. The deposit can be refunded: the payment's status carries the refund signature.";
     case "failed":
     case "refunded":
       return `The payment is final. Re-running with REQUEST_ID=${requestId} lands on this same payment, so buying again needs a new request id.`;
@@ -353,7 +353,7 @@ async function main(): Promise<number> {
     if (first.status !== 402) throw new Error(`expected 402 Payment Required, got ${first.status}`);
     const paymentRequired = await decode402(first);
 
-    // 2. Pick an offer the operator's transfer can pay, before anything is signed.
+    // 2. Pick an offer the settlement operator's transfer can pay, before anything is signed.
     const selected = selectEntry(paymentRequired, {
       network,
       asset,
@@ -392,10 +392,10 @@ async function main(): Promise<number> {
     const paymentId = await submit(client, prepared);
     line("✍️", `Payment ${paymentId} submitted, requesting a transfer authorization`);
 
-    // 4. Wait for the operator's transfer authorization.
+    // 4. Wait for the settlement operator's transfer authorization.
     // On a REQUEST_ID resume this is the deadline of this run's fresh prepare, later than the
     // payment's own, so the validBefore bound in payMerchant is looser than it looks. The
-    // operator signs validBefore at the payment's own deadline, so an honest one stays inside it.
+    // settlement operator signs validBefore at the payment's own deadline, so an honest one stays inside it.
     const deadline = Date.parse((prepared as unknown as PreparedRequest).fulfillment_deadline as string);
     const status = await waitForAuthorization(client, paymentId, deadline);
     if (!status.fulfillment_authorization) {

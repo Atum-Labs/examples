@@ -85,7 +85,7 @@ test("an offer whose signing domain differs from the token's is refused", () => 
   assert.match(entryProblems(offer, CTX).join(), /differ from the token's USDC\/2/);
 });
 
-test("offers the operator's transfer cannot satisfy are refused, each with its reason", () => {
+test("offers the settlement operator's transfer cannot satisfy are refused, each with its reason", () => {
   const problems = entryProblems(
     {
       ...STUB_OFFER,
@@ -170,7 +170,7 @@ test("the request the SDK prepares passes the pre-sign check", async () => {
   assert.deepEqual(preparedProblems(await prepare(), STUB_OFFER), []);
 });
 
-test("a prepared request that would have the operator pay the merchant directly is not signed", async () => {
+test("a prepared request that would have the settlement operator pay the merchant directly is not signed", async () => {
   const prepared = await prepare({ executor: undefined });
   assert.match(preparedProblems(prepared, STUB_OFFER).join(), /does not request a transfer authorization/);
 });
@@ -241,7 +241,7 @@ test("a transfer authorization valid past the fulfillment deadline is held, and 
   assert.match(authorizationProblems(fa, { ...ctx, deadlineSeconds: Number.NaN }).join(), /no readable fulfillment deadline/);
 });
 
-test("the x402 payment carries the operator's transfer and the merchant's offer verbatim", async () => {
+test("the x402 payment carries the settlement operator's transfer and the merchant's offer verbatim", async () => {
   const fa = await authorizationFor(STUB_OFFER);
   const paymentRequired = { x402Version: 2, resource: { url: "http://stub/paid" }, accepts: [STUB_OFFER] };
   const { headers, payload } = await buildPayment(paymentRequired, STUB_OFFER, fa);
