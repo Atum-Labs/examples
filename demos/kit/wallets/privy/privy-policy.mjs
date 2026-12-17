@@ -1,8 +1,9 @@
-// The demo wallet's Privy policy: what Privy itself lets the wallet sign or send, on top
-// of the signer's own checks, so a caller that reaches Privy without the purchase flow (the agent with the
-// credential, a bug here) still gets only Permit2 deposits to the Atum escrow and the one approve.
-// The wallet has no owner, so whoever holds the app secret can still detach it: it narrows what the
-// credential can do through Privy, it doesn't replace keeping the secret.
+// The demo wallet's Privy policy: what Privy itself lets the wallet sign or send, on top of the
+// signer's own checks: only Permit2 deposits to the pinned settlement vault, and the approve of Permit2.
+// It guards against mistakes (a bug here, a wrong address, an oversized deposit), not against a
+// compromised agent: the wallet has no owner, so the app credential the agent's requests carry can also
+// detach the policy. What a compromised agent can spend is the wallet's balance, so fund it with only
+// what the demo needs. Giving the wallet an owner key closes this: examples#73.
 import { DEPOSIT_TYPED_DATA_TYPES, DEPOSIT_PRIMARY_TYPE, PERMIT2 } from '../../atum/deposit-check.mjs';
 const APPROVE_ABI = [
   {
