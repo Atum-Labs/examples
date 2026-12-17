@@ -89,6 +89,31 @@ test("resuming after the merchant used the transfer reports it paid, with no ref
   assert.doesNotMatch(output, /refunded|Sending the transfer authorization/, output);
 });
 
+// A resumed run may already have a deposit, so no refusal may tell it to start over (exit 1).
+test("resuming against an offer this run refuses exits 3, never 'nothing deposited'", async () => {
+  const { exitCode, output } = await runClient({ REQUEST_ID: "pmt_resumed", MAX_AMOUNT: "1" });
+  assert.equal(exitCode, 3, output);
+  assert.match(output, /above this payer's limit of 1/, output);
+  assert.match(output, /the run under REQUEST_ID=pmt_resumed may already have taken a deposit/, output);
+  assert.doesNotMatch(output, /Nothing was signed or deposited/, output);
+});
+
+test("resuming with an incomplete config exits 3 with the request id", async () => {
+  const { exitCode, output } = await runClient({ REQUEST_ID: "pmt_resumed", USE_STUB_GATEWAY: "false", MERCHANT_URL: "https://merchant.invalid/paid" });
+  assert.equal(exitCode, 3, output);
+  assert.match(output, /PRIVATE_KEY is required/, output);
+  assert.match(output, /REQUEST_ID=pmt_resumed may already have taken a deposit/, output);
+});
+
+test("a response cut off before the resource arrives exits 3, not 0", async () => {
+  const { exitCode, output } = await runClient({ STUB_FAULTS: "body-cut" });
+  assert.equal(exitCode, 3, output);
+  assert.match(output, /The merchant's response was cut off/, output);
+  assert.match(output, /Merchant paid/, output);
+  assert.match(output, /The response was cut off before the resource arrived/, output);
+  assert.doesNotMatch(output, /fulfilled/, output);
+});
+
 test("a transfer the merchant's verify would refuse is held, not sent", async () => {
   const { exitCode, output } = await runClient({ STUB_FAULTS: "verify-refuses" });
   assert.equal(exitCode, 3, output);

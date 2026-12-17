@@ -57,29 +57,33 @@ const {
 const SEND_MARGIN_SECONDS = 30;
 const STATUS_INTERVAL_MS = 2000;
 
-if (!USE_STUB_GATEWAY && !PRIVATE_KEY) {
-  console.error("Error: PRIVATE_KEY is required in .env for real settlement (USE_STUB_GATEWAY=false).");
+/**
+ * Exits on a config that can't run. Exit 1 says nothing was deposited, which a resumed run can't
+ * promise: the run it resumes may already have taken a deposit.
+ */
+function configError(message: string): never {
+  console.error(`Error: ${message}`);
+  if (REQUEST_ID) {
+    console.error(`The run under REQUEST_ID=${REQUEST_ID} may already have taken a deposit. Fix the config and re-run with the same REQUEST_ID; don't pay again under a new request id.`);
+    process.exit(3);
+  }
   process.exit(1);
 }
-if (!USE_STUB_GATEWAY && !MERCHANT_URL) {
-  console.error("Error: MERCHANT_URL is required for real settlement: the x402 resource to buy.");
-  process.exit(1);
-}
+
+if (!USE_STUB_GATEWAY && !PRIVATE_KEY) configError("PRIVATE_KEY is required in .env for real settlement (USE_STUB_GATEWAY=false).");
+if (!USE_STUB_GATEWAY && !MERCHANT_URL) configError("MERCHANT_URL is required for real settlement: the x402 resource to buy.");
 // A payment naming a proxy that can't sign transfer authorizations still takes the deposit, with
 // no automatic refund, so a real run never falls back to the gateway's default proxy.
 if (!USE_STUB_GATEWAY && !ethers.isAddress(FULFILLMENT_PROXY ?? "")) {
-  console.error("Error: FULFILLMENT_PROXY is required for real settlement: the address of a fulfillment proxy that signs transfer authorizations.");
-  process.exit(1);
+  configError("FULFILLMENT_PROXY is required for real settlement: the address of a fulfillment proxy that signs transfer authorizations.");
 }
 // The derived cap (the merchant's amount plus 1%) is only right for a source token with the
 // merchant token's price and decimals, which the default USDC source has.
 if (SOURCE_ASSET.toLowerCase() !== DEFAULT_SOURCE_ASSET.toLowerCase() && !MAX_SOURCE_AMOUNT) {
-  console.error("Error: MAX_SOURCE_AMOUNT is required when SOURCE_ASSET is set: the most to deposit, in the source token's smallest units.");
-  process.exit(1);
+  configError("MAX_SOURCE_AMOUNT is required when SOURCE_ASSET is set: the most to deposit, in the source token's smallest units.");
 }
 if (MAX_SOURCE_AMOUNT && !/^[0-9]+$/.test(MAX_SOURCE_AMOUNT)) {
-  console.error(`Error: MAX_SOURCE_AMOUNT ${MAX_SOURCE_AMOUNT} is not an integer of the source token's smallest units.`);
-  process.exit(1);
+  configError(`MAX_SOURCE_AMOUNT ${MAX_SOURCE_AMOUNT} is not an integer of the source token's smallest units.`);
 }
 
 const privateKey = PRIVATE_KEY || ethers.Wallet.createRandom().privateKey;
@@ -230,19 +234,18 @@ async function payMerchant(
 
   line("📨", "Sending the transfer authorization to the merchant as the x402 payment");
   let response: Response | undefined;
-  let body = "";
+  let body: string | undefined;
   try {
     response = await fetch(url, { headers, redirect: "manual" });
     body = await response.text();
   } catch (err) {
-    line("⚠️", `The merchant did not answer: ${(err as Error).message}`);
+    line("⚠️", `${response ? "The merchant's response was cut off" : "The merchant did not answer"}: ${(err as Error).message}`);
   }
   const settle = response && settleResponse(response);
   if (response && settle?.success) {
     line("✅", `Merchant paid in ${endpointLabel(entry.network, entry.asset)}`);
     if (!USE_STUB_GATEWAY && settle.transaction) detail(txLink(entry.network, settle.transaction));
-    printResource(response.status, body);
-    return 0;
+    return deliverResource(response.status, body);
   }
   // No clear answer. The merchant may still have submitted the transfer, so the chain says
   // whether it was used. Never resend blind.
@@ -256,8 +259,7 @@ async function payMerchant(
   }
   if (used && response?.ok) {
     line("✅", `The transfer was used, so the merchant was paid in ${endpointLabel(entry.network, entry.asset)}; its payment response didn't decode.`);
-    printResource(response.status, body);
-    return 0;
+    return deliverResource(response.status, body);
   }
   if (used) {
     line("✅", `The transfer was used, so the merchant was paid, but it answered ${response?.status ?? "nothing"}.`);
@@ -276,14 +278,24 @@ function settleResponse(response: Response) {
   }
 }
 
-/** The resource as the merchant sent it: pretty-printed when it is JSON. */
-function printResource(status: number, body: string): void {
+/**
+ * Prints the resource as the merchant sent it (pretty-printed when it is JSON) and returns the exit
+ * code. Exit 0 promises the resource, so a body that never arrived (undefined) gets 3: the merchant
+ * was paid, and paying again would pay twice.
+ */
+function deliverResource(status: number, body: string | undefined): number {
   console.log(`Status: ${status}`);
+  if (body === undefined) {
+    line("⚠️", "The response was cut off before the resource arrived.");
+    detail(`The merchant was paid, so don't pay again under a new request id. REQUEST_ID=${requestId} names this payment.`);
+    return 3;
+  }
   try {
     console.log(JSON.stringify(JSON.parse(body), null, 2));
   } catch {
     console.log(body);
   }
+  return 0;
 }
 
 /** What to do about a payment that ended, or is still waiting, without a transfer authorization. */
@@ -339,6 +351,13 @@ async function main(): Promise<number> {
     });
     if ("refused" in selected) {
       line("✋", selected.refused);
+      if (depositPossible) {
+        detail(
+          `Nothing was signed in this run, but the run under REQUEST_ID=${requestId} may already have taken a deposit. ` +
+            "Fix the cause and re-run with the same REQUEST_ID; don't pay again under a new request id.",
+        );
+        return 3;
+      }
       detail("Nothing was signed or deposited.");
       return 1;
     }

@@ -66,6 +66,7 @@ export const STUB_OFFER: AcceptEntry = {
  *   merchant-refuses       the merchant answers 402 to a valid payment, leaving the transfer unused
  *   garbled-settle-header  the merchant uses the transfer, but its PAYMENT-RESPONSE doesn't decode
  *   text-resource          the merchant serves its resource as text/plain
+ *   body-cut               the merchant uses the transfer and answers 200, then drops the connection mid-body
  *   already-paid           a resumed run: the payment exists, and the merchant already used its transfer
  *   clock-fails            reading the merchant chain's clock fails
  *   used-read-fails        reading whether the transfer was used fails, once it was sent to the merchant
@@ -76,6 +77,7 @@ export type StubFault =
   | "merchant-refuses"
   | "garbled-settle-header"
   | "text-resource"
+  | "body-cut"
   | "already-paid"
   | "clock-fails"
   | "used-read-fails";
@@ -200,6 +202,12 @@ export async function startStub(options: StubOptions = {}): Promise<Stub> {
     const settle = faults.has("garbled-settle-header")
       ? "not-a-settle-response"
       : encode({ success: true, transaction: `0x${"22".repeat(32)}`, network: offer.network, payer: authorization.from });
+    if (faults.has("body-cut")) {
+      res.writeHead(200, { "content-type": "application/json", "content-length": "1000", "PAYMENT-RESPONSE": settle });
+      res.write('{"status":"fulfi');
+      setTimeout(() => res.socket?.destroy(), 50);
+      return;
+    }
     if (faults.has("text-resource")) {
       res.writeHead(200, { "content-type": "text/plain", "PAYMENT-RESPONSE": settle });
       res.end("Payment received. Report delivered as text.");
