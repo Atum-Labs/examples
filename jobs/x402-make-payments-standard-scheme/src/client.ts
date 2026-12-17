@@ -399,6 +399,11 @@ async function main(): Promise<number> {
     // settlement operator signs validBefore at the payment's own deadline, so an honest one stays inside it.
     const deadline = Date.parse((prepared as unknown as PreparedRequest).fulfillment_deadline as string);
     const status = await waitForAuthorization(client, paymentId, deadline);
+    if (status.status === "failed" && status.fulfillment_authorization) {
+      line("⚠️", `The payment failed${status.error?.message ? ` (${status.error.message})` : ""}, but a transfer authorization was issued that the merchant may still use; it was not sent.`);
+      detail(`Don't pay again: the wallet admin checks it. Its status is under REQUEST_ID=${requestId}.`);
+      return 3;
+    }
     if (!status.fulfillment_authorization) {
       line("⚠️", `No transfer authorization: the payment is ${status.status}${status.error?.message ? ` (${status.error.message})` : ""}.`);
       detail(noAuthorizationAdvice(status.status));

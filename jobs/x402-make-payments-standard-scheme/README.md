@@ -108,7 +108,7 @@ On success the client prints the deposit on Arbitrum Sepolia, the merchant's set
 
 Each run prints its request id. If a run is cut off, re-run with `REQUEST_ID=<id> npm run pay`. The gateway resolves the re-submitted request onto the same payment, so there is no second deposit. Before sending the transfer, the client reads the chain: if the merchant already used it, the client reports that the merchant was paid and sends nothing.
 
-A payment that ended `failed` or `refunded` is final. Re-running with its request id lands on the same payment, so buying again needs a new one.
+A payment that ended `failed` or `refunded` is final. Re-running with its request id lands on the same payment, so buying again needs a new one. If a `failed` payment still carries a transfer authorization, the job doesn't send it: the merchant may still use it, so don't pay again until the wallet admin has checked it.
 
 Don't put `REQUEST_ID` in `.env`, or every run would resolve onto the same payment.
 
