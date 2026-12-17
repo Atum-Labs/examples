@@ -84,6 +84,19 @@ test("a refused submit exits 1 only when the gateway says the request id is unus
   }
 });
 
+test("a submit that times out or loses its connection exits 3 with the request id", async () => {
+  const cases: [string, RegExp][] = [
+    ["submit-hangs", /submit timed out; the payment may still have been accepted/],
+    ["submit-drops", /did not complete/],
+  ];
+  for (const [fault, said] of cases) {
+    const { exitCode, output } = await runClient({ STUB_FAULTS: fault });
+    assert.equal(exitCode, 3, `${fault}\n${output}`);
+    assert.match(output, said, output);
+    assert.match(output, /Re-run with REQUEST_ID=pmt_[0-9a-f]+/, output);
+  }
+});
+
 test("a garbled payment response falls through to the chain, which says the merchant was paid", async () => {
   const { exitCode, output } = await runClient({ STUB_FAULTS: "garbled-settle-header" });
   assert.equal(exitCode, 0, output);

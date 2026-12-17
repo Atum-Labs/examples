@@ -75,6 +75,8 @@ export const STUB_OFFER: AcceptEntry = {
  *   submit-refuses-bare    the submit answers 400 without saying whether the request id is unused
  *   submit-refuses-payment the submit answers 400 naming a payment it created
  *   submit-fails           the submit answers 500, as after recording the payment
+ *   submit-hangs           the submit never answers, so the client's submit timeout ends it
+ *   submit-drops           the submit's connection closes without an answer
  */
 export type StubFault =
   | "status-503-once"
@@ -90,7 +92,9 @@ export type StubFault =
   | "submit-refuses"
   | "submit-refuses-bare"
   | "submit-refuses-payment"
-  | "submit-fails";
+  | "submit-fails"
+  | "submit-hangs"
+  | "submit-drops";
 
 export interface StubOptions {
   /** The merchant's offer. Default: STUB_OFFER. */
@@ -254,6 +258,8 @@ export async function startStub(options: StubOptions = {}): Promise<Stub> {
       if (faults.has("submit-refuses-bare")) return send(400, refusal);
       if (faults.has("submit-refuses-payment")) return send(400, { ...refusal, payment_id: STUB_PAYMENT_ID, request_id_reusable: false });
       if (faults.has("submit-fails")) return send(500, { code: "INTERNAL_ERROR", message: "the stub failed after recording the payment" });
+      if (faults.has("submit-hangs")) return;
+      if (faults.has("submit-drops")) return void req.socket.destroy();
       const existing = [...payments.entries()].find(([, p]) => p.requestId === body.request_id);
       if (existing) return send(200, { payment_id: existing[0], status: "pending", idempotent_replay: true });
       const payment: StubPayment = {

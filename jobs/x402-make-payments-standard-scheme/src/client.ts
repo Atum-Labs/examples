@@ -342,7 +342,8 @@ async function main(): Promise<number> {
     const network = stub ? STUB_NETWORK : MERCHANT_NETWORK;
     const asset = stub ? STUB_ASSET : MERCHANT_ASSET;
     const chain = stub?.chain ?? merchantChain(MERCHANT_RPC_URL, network);
-    const client = new PaymentGatewayClient({ BASE: stub?.url ?? (GATEWAY_URL || defaultGateway) });
+    // The stub answers a submit at once, so a short budget there lets a test reach a timed-out submit.
+    const client = new PaymentGatewayClient({ BASE: stub?.url ?? (GATEWAY_URL || defaultGateway), ...(stub && { syncWaitTimeoutMs: 2_000 }) });
 
     const urlProblem = merchantUrlProblem(url);
     if (urlProblem) throw new Error(urlProblem);
