@@ -179,11 +179,22 @@ export async function sendAuthorization({ fa, paymentRequired, entry, url, margi
     const res = await fetchImpl(url, { headers: built.headers, redirect: 'manual', signal: AbortSignal.timeout(merchantTimeoutMs({ validBefore: message.validBefore, blockTime: sendBlockTime })) });
     const { text, over } = await readCapped(res, PAID_ANSWER_MAX_BYTES);
     const answer = { status: res.status, headers: Object.fromEntries(res.headers), body: text, ...(over && { truncated: true }) };
-    verdict = classifyRetry(answer);
+    try {
+      verdict = classifyRetry(answer);
+    } catch {
+      // A fixed reason: the parser's message would quote the merchant's header.
+      verdict = { kind: 'unclear', reason: "the merchant's payment header can't be read" };
+    }
     // A process that stalled after markSending and the resume that took over can both send this
-    // authorization; it settles once. The refused send's answer must not replace the paid one, which
-    // holds the resource: fetching it again would pay again.
-    await run.saveUnless('retry-answer.json', answer, (saved) => verdict.kind !== 'paid' && classifyRetry(saved).kind === 'paid');
+    // authorization; it settles once. An answer that may hold the resource must not be replaced by
+    // one that doesn't: fetching it again would pay again.
+    const rank = (a) => {
+      try {
+        if (classifyRetry(a).kind === 'paid') return 2;
+      } catch {}
+      return a.status >= 200 && a.status < 300 ? 1 : 0;
+    };
+    await run.saveUnless('retry-answer.json', answer, (saved) => rank(saved) > rank(answer));
   } catch (err) {
     // The merchant may have the payment and may still submit it: read the chain, never resend blind.
     verdict = { kind: 'unclear', reason: err.message };
