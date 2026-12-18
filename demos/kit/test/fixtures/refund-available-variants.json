@@ -1,0 +1,101 @@
+{
+  "_source": "Atum refund message signed with test keys (65-byte signature, v = 27 or 28); releaser key = keccak256(\"refund-admin fixture releaser\"), other signer key = keccak256(\"refund-admin fixture other signer\"); each variant re-signed by the releaser over its own digest, except other-signer (base witness, other key)",
+  "variants": {
+    "chain-8453": {
+      "payment_id": "0xefd47aa3f3d41447e98ba5740691762ff58fd051db218e1ef490dac919b6196a",
+      "refund_signature": {
+        "message_hash": "30917406fd473b098572712f13e4a8fdf13bdba34df2f95c454e5fd432382c9e",
+        "message_prehash": "{\"types\":{\"EIP712Domain\":[{\"name\":\"name\",\"type\":\"string\"},{\"name\":\"version\",\"type\":\"string\"},{\"name\":\"chainId\",\"type\":\"uint256\"},{\"name\":\"verifyingContract\",\"type\":\"address\"}],\"RefundWitness\":[{\"name\":\"depositId\",\"type\":\"bytes32\"},{\"name\":\"quoteHash\",\"type\":\"bytes32\"},{\"name\":\"depositRequestHash\",\"type\":\"bytes32\"},{\"name\":\"destinationHash\",\"type\":\"bytes32\"},{\"name\":\"depositor\",\"type\":\"address\"},{\"name\":\"token\",\"type\":\"address\"},{\"name\":\"amount\",\"type\":\"uint256\"},{\"name\":\"feeAmount\",\"type\":\"uint256\"},{\"name\":\"reserver\",\"type\":\"address\"},{\"name\":\"releaser\",\"type\":\"address\"},{\"name\":\"settler\",\"type\":\"address\"}]},\"primaryType\":\"RefundWitness\",\"domain\":{\"name\":\"Escrow\",\"version\":\"3\",\"chainId\":\"0x2105\",\"verifyingContract\":\"0x815d450F443466d52D3c1fB7a57D74D463D1E6F0\",\"salt\":\"\"},\"message\":{\"amount\":\"5000\",\"depositId\":\"0xefd47aa3f3d41447e98ba5740691762ff58fd051db218e1ef490dac919b6196a\",\"depositRequestHash\":\"0xf034202f2694784f38b36628ff6ca802c4e81b7251bac4b2f710150e2831341b\",\"depositor\":\"0x85A0bcaA77C855A0F48f0c589642F35062A47F85\",\"destinationHash\":\"0xd6e8b8d4169833a99119e7a44acdfeda7e43ac462dcdace3b943c296e810a3ac\",\"feeAmount\":\"0\",\"quoteHash\":\"0xc8d0944e1dc9a9e4e9704ddc23b62149ac95b71c389ea7ad67006e5c0b6fc161\",\"releaser\":\"0x25B9338eF2D66Ece482663EC9897b21d603eADDB\",\"reserver\":\"0xA8062A58adBF640D4eA994da355C124F5866720C\",\"settler\":\"0x00000000000000000000000000000000000057e7\",\"token\":\"0xaf88d065e77c8cC2239327C5EDb3A432268e5831\"}}",
+        "signature": "0xf483782d91ffd2c61bacfd32f606c7ccb27a0cb17adefecfc08f300aac6af7f65678a70301a9d1f0286b8fdb794b06eb6c438a8bff0848b75f00b77c365182271b"
+      },
+      "status": "refund_available",
+      "transactions": {
+        "deposit": {
+          "block_number": 400000000,
+          "chain_id": "eip155:8453",
+          "transaction_hash": "0x74d11988d8b23be2eae2a00287fb91ebf71b29250c2cf6096512f18b3032d31b"
+        }
+      }
+    },
+    "other-escrow": {
+      "payment_id": "0xefd47aa3f3d41447e98ba5740691762ff58fd051db218e1ef490dac919b6196a",
+      "refund_signature": {
+        "message_hash": "60ba84ab9dfc58f07582a87e2ce6d801aeba7c5d3b8c3eb2cfc6170a6d7912a7",
+        "message_prehash": "{\"types\":{\"EIP712Domain\":[{\"name\":\"name\",\"type\":\"string\"},{\"name\":\"version\",\"type\":\"string\"},{\"name\":\"chainId\",\"type\":\"uint256\"},{\"name\":\"verifyingContract\",\"type\":\"address\"}],\"RefundWitness\":[{\"name\":\"depositId\",\"type\":\"bytes32\"},{\"name\":\"quoteHash\",\"type\":\"bytes32\"},{\"name\":\"depositRequestHash\",\"type\":\"bytes32\"},{\"name\":\"destinationHash\",\"type\":\"bytes32\"},{\"name\":\"depositor\",\"type\":\"address\"},{\"name\":\"token\",\"type\":\"address\"},{\"name\":\"amount\",\"type\":\"uint256\"},{\"name\":\"feeAmount\",\"type\":\"uint256\"},{\"name\":\"reserver\",\"type\":\"address\"},{\"name\":\"releaser\",\"type\":\"address\"},{\"name\":\"settler\",\"type\":\"address\"}]},\"primaryType\":\"RefundWitness\",\"domain\":{\"name\":\"Escrow\",\"version\":\"3\",\"chainId\":\"0xa4b1\",\"verifyingContract\":\"0x1111111111111111111111111111111111111111\",\"salt\":\"\"},\"message\":{\"amount\":\"5000\",\"depositId\":\"0xefd47aa3f3d41447e98ba5740691762ff58fd051db218e1ef490dac919b6196a\",\"depositRequestHash\":\"0xf034202f2694784f38b36628ff6ca802c4e81b7251bac4b2f710150e2831341b\",\"depositor\":\"0x85A0bcaA77C855A0F48f0c589642F35062A47F85\",\"destinationHash\":\"0xd6e8b8d4169833a99119e7a44acdfeda7e43ac462dcdace3b943c296e810a3ac\",\"feeAmount\":\"0\",\"quoteHash\":\"0xc8d0944e1dc9a9e4e9704ddc23b62149ac95b71c389ea7ad67006e5c0b6fc161\",\"releaser\":\"0x25B9338eF2D66Ece482663EC9897b21d603eADDB\",\"reserver\":\"0xA8062A58adBF640D4eA994da355C124F5866720C\",\"settler\":\"0x00000000000000000000000000000000000057e7\",\"token\":\"0xaf88d065e77c8cC2239327C5EDb3A432268e5831\"}}",
+        "signature": "0xbba2ac9ec81b9438cb0cc19d080ca14cabbc131bfad736e9617531ebffd23b096255f5ec32c8b5db18179eb23904f46db316ed4fa70de40ae385014389fbe9a71c"
+      },
+      "status": "refund_available",
+      "transactions": {
+        "deposit": {
+          "block_number": 400000000,
+          "chain_id": "eip155:42161",
+          "transaction_hash": "0x74d11988d8b23be2eae2a00287fb91ebf71b29250c2cf6096512f18b3032d31b"
+        }
+      }
+    },
+    "other-depositor": {
+      "payment_id": "0xefd47aa3f3d41447e98ba5740691762ff58fd051db218e1ef490dac919b6196a",
+      "refund_signature": {
+        "message_hash": "13101009a5f22b7366565d35ed5e25c7a5adf72bb3d30530f172c81c5eb132a2",
+        "message_prehash": "{\"types\":{\"EIP712Domain\":[{\"name\":\"name\",\"type\":\"string\"},{\"name\":\"version\",\"type\":\"string\"},{\"name\":\"chainId\",\"type\":\"uint256\"},{\"name\":\"verifyingContract\",\"type\":\"address\"}],\"RefundWitness\":[{\"name\":\"depositId\",\"type\":\"bytes32\"},{\"name\":\"quoteHash\",\"type\":\"bytes32\"},{\"name\":\"depositRequestHash\",\"type\":\"bytes32\"},{\"name\":\"destinationHash\",\"type\":\"bytes32\"},{\"name\":\"depositor\",\"type\":\"address\"},{\"name\":\"token\",\"type\":\"address\"},{\"name\":\"amount\",\"type\":\"uint256\"},{\"name\":\"feeAmount\",\"type\":\"uint256\"},{\"name\":\"reserver\",\"type\":\"address\"},{\"name\":\"releaser\",\"type\":\"address\"},{\"name\":\"settler\",\"type\":\"address\"}]},\"primaryType\":\"RefundWitness\",\"domain\":{\"name\":\"Escrow\",\"version\":\"3\",\"chainId\":\"0xa4b1\",\"verifyingContract\":\"0x815d450F443466d52D3c1fB7a57D74D463D1E6F0\",\"salt\":\"\"},\"message\":{\"amount\":\"5000\",\"depositId\":\"0xefd47aa3f3d41447e98ba5740691762ff58fd051db218e1ef490dac919b6196a\",\"depositRequestHash\":\"0xf034202f2694784f38b36628ff6ca802c4e81b7251bac4b2f710150e2831341b\",\"depositor\":\"0x2222222222222222222222222222222222222222\",\"destinationHash\":\"0xd6e8b8d4169833a99119e7a44acdfeda7e43ac462dcdace3b943c296e810a3ac\",\"feeAmount\":\"0\",\"quoteHash\":\"0xc8d0944e1dc9a9e4e9704ddc23b62149ac95b71c389ea7ad67006e5c0b6fc161\",\"releaser\":\"0x25B9338eF2D66Ece482663EC9897b21d603eADDB\",\"reserver\":\"0xA8062A58adBF640D4eA994da355C124F5866720C\",\"settler\":\"0x00000000000000000000000000000000000057e7\",\"token\":\"0xaf88d065e77c8cC2239327C5EDb3A432268e5831\"}}",
+        "signature": "0x03e1810057ffa6ff94f0ec52676beb5ed9e489b6495c4de78c88dd0e5533342c26701d852aa8e3e2e31d15e257475e24f9abc233372b154ac67fe3ed4df2e5271c"
+      },
+      "status": "refund_available",
+      "transactions": {
+        "deposit": {
+          "block_number": 400000000,
+          "chain_id": "eip155:42161",
+          "transaction_hash": "0x74d11988d8b23be2eae2a00287fb91ebf71b29250c2cf6096512f18b3032d31b"
+        }
+      }
+    },
+    "other-deposit-id": {
+      "payment_id": "0x0cba1bb6da27bd28a1a4b9261c61069ef76447460b271848b47889a49c9f05af",
+      "refund_signature": {
+        "message_hash": "ac695cc7300acf9478acc6e98652fd1162c75251beebfa9df2305121474510a0",
+        "message_prehash": "{\"types\":{\"EIP712Domain\":[{\"name\":\"name\",\"type\":\"string\"},{\"name\":\"version\",\"type\":\"string\"},{\"name\":\"chainId\",\"type\":\"uint256\"},{\"name\":\"verifyingContract\",\"type\":\"address\"}],\"RefundWitness\":[{\"name\":\"depositId\",\"type\":\"bytes32\"},{\"name\":\"quoteHash\",\"type\":\"bytes32\"},{\"name\":\"depositRequestHash\",\"type\":\"bytes32\"},{\"name\":\"destinationHash\",\"type\":\"bytes32\"},{\"name\":\"depositor\",\"type\":\"address\"},{\"name\":\"token\",\"type\":\"address\"},{\"name\":\"amount\",\"type\":\"uint256\"},{\"name\":\"feeAmount\",\"type\":\"uint256\"},{\"name\":\"reserver\",\"type\":\"address\"},{\"name\":\"releaser\",\"type\":\"address\"},{\"name\":\"settler\",\"type\":\"address\"}]},\"primaryType\":\"RefundWitness\",\"domain\":{\"name\":\"Escrow\",\"version\":\"3\",\"chainId\":\"0xa4b1\",\"verifyingContract\":\"0x815d450F443466d52D3c1fB7a57D74D463D1E6F0\",\"salt\":\"\"},\"message\":{\"amount\":\"5000\",\"depositId\":\"0x0cba1bb6da27bd28a1a4b9261c61069ef76447460b271848b47889a49c9f05af\",\"depositRequestHash\":\"0xf034202f2694784f38b36628ff6ca802c4e81b7251bac4b2f710150e2831341b\",\"depositor\":\"0x85A0bcaA77C855A0F48f0c589642F35062A47F85\",\"destinationHash\":\"0xd6e8b8d4169833a99119e7a44acdfeda7e43ac462dcdace3b943c296e810a3ac\",\"feeAmount\":\"0\",\"quoteHash\":\"0xc8d0944e1dc9a9e4e9704ddc23b62149ac95b71c389ea7ad67006e5c0b6fc161\",\"releaser\":\"0x25B9338eF2D66Ece482663EC9897b21d603eADDB\",\"reserver\":\"0xA8062A58adBF640D4eA994da355C124F5866720C\",\"settler\":\"0x00000000000000000000000000000000000057e7\",\"token\":\"0xaf88d065e77c8cC2239327C5EDb3A432268e5831\"}}",
+        "signature": "0x5978759e1195eabeffd7ae58daa4c1ef5e0340d3f5f9e98e546d13b5472f16b766376158feec004713e0fbdb3c3398cc07a0e21172997bcd39103e623d64890d1b"
+      },
+      "status": "refund_available",
+      "transactions": {
+        "deposit": {
+          "block_number": 400000000,
+          "chain_id": "eip155:42161",
+          "transaction_hash": "0x74d11988d8b23be2eae2a00287fb91ebf71b29250c2cf6096512f18b3032d31b"
+        }
+      }
+    },
+    "other-signer": {
+      "payment_id": "0xefd47aa3f3d41447e98ba5740691762ff58fd051db218e1ef490dac919b6196a",
+      "refund_signature": {
+        "message_hash": "cba1f3e5de3b4672f9a9b4bbfcefa0d4ce3f443346ad384ac3a0b220bf7b65fa",
+        "message_prehash": "{\"types\":{\"EIP712Domain\":[{\"name\":\"name\",\"type\":\"string\"},{\"name\":\"version\",\"type\":\"string\"},{\"name\":\"chainId\",\"type\":\"uint256\"},{\"name\":\"verifyingContract\",\"type\":\"address\"}],\"RefundWitness\":[{\"name\":\"depositId\",\"type\":\"bytes32\"},{\"name\":\"quoteHash\",\"type\":\"bytes32\"},{\"name\":\"depositRequestHash\",\"type\":\"bytes32\"},{\"name\":\"destinationHash\",\"type\":\"bytes32\"},{\"name\":\"depositor\",\"type\":\"address\"},{\"name\":\"token\",\"type\":\"address\"},{\"name\":\"amount\",\"type\":\"uint256\"},{\"name\":\"feeAmount\",\"type\":\"uint256\"},{\"name\":\"reserver\",\"type\":\"address\"},{\"name\":\"releaser\",\"type\":\"address\"},{\"name\":\"settler\",\"type\":\"address\"}]},\"primaryType\":\"RefundWitness\",\"domain\":{\"name\":\"Escrow\",\"version\":\"3\",\"chainId\":\"0xa4b1\",\"verifyingContract\":\"0x815d450F443466d52D3c1fB7a57D74D463D1E6F0\",\"salt\":\"\"},\"message\":{\"amount\":\"5000\",\"depositId\":\"0xefd47aa3f3d41447e98ba5740691762ff58fd051db218e1ef490dac919b6196a\",\"depositRequestHash\":\"0xf034202f2694784f38b36628ff6ca802c4e81b7251bac4b2f710150e2831341b\",\"depositor\":\"0x85A0bcaA77C855A0F48f0c589642F35062A47F85\",\"destinationHash\":\"0xd6e8b8d4169833a99119e7a44acdfeda7e43ac462dcdace3b943c296e810a3ac\",\"feeAmount\":\"0\",\"quoteHash\":\"0xc8d0944e1dc9a9e4e9704ddc23b62149ac95b71c389ea7ad67006e5c0b6fc161\",\"releaser\":\"0x25B9338eF2D66Ece482663EC9897b21d603eADDB\",\"reserver\":\"0xA8062A58adBF640D4eA994da355C124F5866720C\",\"settler\":\"0x00000000000000000000000000000000000057e7\",\"token\":\"0xaf88d065e77c8cC2239327C5EDb3A432268e5831\"}}",
+        "signature": "0x1f47d669e3d5b553cf7064bfeafadd199b66e87d534b46c6f12ea1561a81e8b46407fbcb13ea06621512a9d1ebdaae707a88d6205ce1ad11a965b0fa8248720b1c"
+      },
+      "status": "refund_available",
+      "transactions": {
+        "deposit": {
+          "block_number": 400000000,
+          "chain_id": "eip155:42161",
+          "transaction_hash": "0x74d11988d8b23be2eae2a00287fb91ebf71b29250c2cf6096512f18b3032d31b"
+        }
+      }
+    },
+    "v1-witness": {
+      "payment_id": "0xefd47aa3f3d41447e98ba5740691762ff58fd051db218e1ef490dac919b6196a",
+      "refund_signature": {
+        "message_hash": "2cc74599a18393d2ba291b11a5725b3c9626a36ffb18de2ffd54599314ebcec7",
+        "message_prehash": "{\"types\":{\"EIP712Domain\":[{\"name\":\"name\",\"type\":\"string\"},{\"name\":\"version\",\"type\":\"string\"},{\"name\":\"chainId\",\"type\":\"uint256\"},{\"name\":\"verifyingContract\",\"type\":\"address\"}],\"RefundWitness\":[{\"name\":\"paymentId\",\"type\":\"bytes32\"},{\"name\":\"depositor\",\"type\":\"address\"},{\"name\":\"token\",\"type\":\"address\"},{\"name\":\"amount\",\"type\":\"uint256\"},{\"name\":\"feeAmount\",\"type\":\"uint256\"},{\"name\":\"reserver\",\"type\":\"address\"},{\"name\":\"releaser\",\"type\":\"address\"},{\"name\":\"settler\",\"type\":\"address\"}]},\"primaryType\":\"RefundWitness\",\"domain\":{\"name\":\"Escrow\",\"version\":\"3\",\"chainId\":\"0xa4b1\",\"verifyingContract\":\"0x815d450F443466d52D3c1fB7a57D74D463D1E6F0\",\"salt\":\"\"},\"message\":{\"amount\":\"5000\",\"depositor\":\"0x85A0bcaA77C855A0F48f0c589642F35062A47F85\",\"feeAmount\":\"0\",\"paymentId\":\"0xefd47aa3f3d41447e98ba5740691762ff58fd051db218e1ef490dac919b6196a\",\"releaser\":\"0x25B9338eF2D66Ece482663EC9897b21d603eADDB\",\"reserver\":\"0xA8062A58adBF640D4eA994da355C124F5866720C\",\"settler\":\"0x00000000000000000000000000000000000057e7\",\"token\":\"0xaf88d065e77c8cC2239327C5EDb3A432268e5831\"}}",
+        "signature": "0x626179b44cfdf0e0662f1050640b08c77ad053ad43f57a45460eda11435ec0ae400d33e29c8ca2028c90676dfad5a02b2dda64c4292c39073be3baa08df8390b1b"
+      },
+      "status": "refund_available",
+      "transactions": {
+        "deposit": {
+          "block_number": 400000000,
+          "chain_id": "eip155:42161",
+          "transaction_hash": "0x74d11988d8b23be2eae2a00287fb91ebf71b29250c2cf6096512f18b3032d31b"
+        }
+      }
+    }
+  }
+}

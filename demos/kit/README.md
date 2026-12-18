@@ -17,6 +17,7 @@ A second stack (a shell skill paying from a raw key file) is built in the tests,
 | `wallets/raw-key/` | A raw private key in a file, kept outside the app folder. |
 | `runs/` | Run records, locks and heartbeats (`run-record.mjs`), and the rules that read a record into the agent's next step (`run-rules.mjs`). |
 | `agent/` | The one command an agent skill runs (`skill-command.mjs`): `balance`, `preview`, `buy`, `resume` and `status`, each ending on one `next:` line. |
+| `refunds/` | Submits the refund of a deposit whose transfer authorization was never used. |
 | `text.mjs` | Amounts, explorer links, and merchant text made safe to print. |
 
 ## Building a stack
