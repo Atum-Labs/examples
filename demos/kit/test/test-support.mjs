@@ -11,6 +11,12 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { x402Binding, x402Merchant, decode402 } from '../merchants/x402-standard-scheme/x402-merchant.mjs';
 import { privyWalletAdmin } from '../wallets/privy/privy-wallet-admin.mjs';
+import { createKeyFiles, readKeyFile } from '../wallets/privy/privy-auth.mjs';
+
+/** A PRIVY_KEYS_DIR with a wallet admin's and an agent's key, made once per test file, and its agent's key. */
+export const TEST_KEYS_DIR = path.join(mkdtempSync(path.join(tmpdir(), 'kit-keys-')), 'privy');
+createKeyFiles(TEST_KEYS_DIR);
+export const TEST_AGENT = readKeyFile(path.join(TEST_KEYS_DIR, 'agent.key'));
 
 /** The mainnet fulfillment proxy that can authorize (the demo names it through FULFILLMENT_PROXY). */
 export const FULFILLMENT_PROXY_0X1FAF = '0x1FaF7640110Fb09BaD288dBEf5B4f676b0eC1932';

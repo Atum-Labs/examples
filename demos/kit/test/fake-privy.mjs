@@ -7,8 +7,11 @@ import { signaturePayload } from '../wallets/privy/privy-auth.mjs';
 
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
-/** A Privy holding `wallet`, `quorums` and `policies` (by id), each as Privy answers it. */
-export function fakePrivyApi({ wallet, quorums = {}, policies = {} }) {
+/**
+ * A Privy holding `wallet`, `quorums` and `policies` (by id), each as Privy answers it. `signTypedData`
+ * (typed data as the rpc takes it, to a signature) answers an eth_signTypedData_v4.
+ */
+export function fakePrivyApi({ wallet, quorums = {}, policies = {}, signTypedData }) {
   const state = { wallets: { [wallet.id]: structuredClone(wallet) }, quorums: structuredClone(quorums), policies: structuredClone(policies) };
   const calls = [];
   const rpcs = [];
@@ -24,7 +27,7 @@ export function fakePrivyApi({ wallet, quorums = {}, policies = {} }) {
       verify('sha256', payload, createPublicKey({ key: Buffer.from(key, 'base64'), format: 'der', type: 'spki' }), Buffer.from(s, 'base64'))));
   };
 
-  const handle = ({ method, url, path, body, headers }) => {
+  const handle = async ({ method, url, path, body, headers }) => {
     const [, kind, id, sub] = path.match(/^\/v1\/(wallets|key_quorums|policies)(?:\/([^/]+))?(?:\/(.+))?$/) ?? [];
     const store = { wallets: state.wallets, key_quorums: state.quorums, policies: state.policies }[kind];
     if (method === 'POST' && kind === 'wallets' && sub === 'rpc' && store[id]) {
@@ -32,6 +35,7 @@ export function fakePrivyApi({ wallet, quorums = {}, policies = {} }) {
       const signer = wallet.owner_id && [wallet.owner_id, ...(wallet.additional_signers ?? []).map((s) => s.signer_id)].find((q) => signedBy(q, { method, url, body, headers }));
       if (wallet.owner_id && !signer) return json(401, { error: 'Invalid authorization signature', code: 'unauthorized' });
       rpcs.push({ body, signer: signer ?? null, headers });
+      if (body.method === 'eth_signTypedData_v4') return json(200, { method: body.method, data: { signature: await signTypedData(body.params.typed_data), encoding: 'hex' } });
       return json(200, { method: body.method, data: { hash: `0x${'aa'.repeat(32)}`, caip2: body.caip2 } });
     }
     if (!store || sub) return json(404, { error: 'not found' });
@@ -62,7 +66,7 @@ export function fakePrivyApi({ wallet, quorums = {}, policies = {} }) {
     const path = new URL(url).pathname.replace(/^.*?(\/v1\/)/, '$1');
     const request = { method, url, path, body, headers: init.headers ?? {} };
     calls.push(request);
-    const res = handle(request);
+    const res = await handle(request);
     if (lose.delete(`${method} ${path}`)) throw Object.assign(new TypeError('fetch failed'), { cause: new Error('socket hang up') });
     return res;
   };

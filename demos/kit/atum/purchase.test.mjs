@@ -18,7 +18,7 @@ import { UsageError } from '../runs/run-record.mjs';
 import { createServer } from 'node:http';
 import { privateKeyToAccount } from 'viem/accounts';
 import { keccak256, toUtf8Bytes, Interface } from 'ethers';
-import { preparedFor, captured, stubWorld, saved402, baseEntry, authorizationFor, FULFILLMENT_PROXY_0X1FAF, testPurchaseConfig, PRODUCTION_DEPOSIT_PINS } from '../test/test-support.mjs';
+import { preparedFor, captured, stubWorld, saved402, baseEntry, authorizationFor, FULFILLMENT_PROXY_0X1FAF, testPurchaseConfig, PRODUCTION_DEPOSIT_PINS, TEST_KEYS_DIR } from '../test/test-support.mjs';
 
 const KIT_DIR = fileURLToPath(new URL('..', import.meta.url));
 const WALLETS = { raw: rawKeyWallet({ appDir: KIT_DIR }), privy: privyWallet };
@@ -250,6 +250,7 @@ const privyEnv = (apiUrl, over = {}) => ({
   PRIVY_WALLET_ID: 'wallet-from-env',
   PRIVY_AUTHORIZATION: 'hsurr:from-env',
   PRIVY_API_URL: apiUrl,
+  PRIVY_KEYS_DIR: TEST_KEYS_DIR,
   ...over,
 });
 
@@ -293,6 +294,11 @@ test('--signer privy builds the Basic credential from PRIVY_APP_SECRET when PRIV
   } finally {
     privy.close();
   }
+});
+
+test('--signer privy refuses to start without the agent\'s key, naming the file', () => {
+  const empty = path.join(mkdtempSync(path.join(tmpdir(), 'kit-no-keys-')), 'privy');
+  assert.throws(() => loadPayer('privy', config(privyEnv('https://api.privy.io', { PRIVY_KEYS_DIR: empty }))), (err) => err.reason === 'setup' && err.message.endsWith(`there is no ${path.join(empty, 'agent.key')}: run wallet-admin keys first`));
 });
 
 // The credential goes to PRIVY_API_URL, so only https, or plain http on loopback for the rehearsal fake.
@@ -359,7 +365,7 @@ test('pay asks for the quote window the config names, and binds the sign to it',
     assert.ok(window > 44 && window < 47, `quote window ${window}s`);
     assert.equal(stub.seen.privy[0].headers['privy-request-expiry'], String(Date.parse(prepared.quote_deadline) - SUBMIT_MARGIN_MS));
   } finally {
-    for (const name of ['PAYER_ADDRESS', 'PRIVY_APP_ID', 'PRIVY_WALLET_ID', 'PRIVY_AUTHORIZATION', 'PRIVY_API_URL']) delete process.env[name];
+    for (const name of ['PAYER_ADDRESS', 'PRIVY_APP_ID', 'PRIVY_WALLET_ID', 'PRIVY_AUTHORIZATION', 'PRIVY_API_URL', 'PRIVY_KEYS_DIR']) delete process.env[name];
     stub.close();
   }
 });
@@ -380,7 +386,7 @@ test('pay --signer privy binds the sign to the quote deadline less the submit ma
     assert.equal(stub.seen.privy[0].headers['privy-request-expiry'], String(Date.parse(prepared.quote_deadline) - SUBMIT_MARGIN_MS));
     assert.equal(stub.seen.submits, 0);
   } finally {
-    for (const name of ['PAYER_ADDRESS', 'PRIVY_APP_ID', 'PRIVY_WALLET_ID', 'PRIVY_AUTHORIZATION', 'PRIVY_API_URL']) delete process.env[name];
+    for (const name of ['PAYER_ADDRESS', 'PRIVY_APP_ID', 'PRIVY_WALLET_ID', 'PRIVY_AUTHORIZATION', 'PRIVY_API_URL', 'PRIVY_KEYS_DIR']) delete process.env[name];
     stub.close();
   }
 });

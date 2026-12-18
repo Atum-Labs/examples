@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { approvePolicy, depositPolicy, policyProblems } from './privy-policy.mjs';
 import { privySigner } from './privy-signer.mjs';
 import { DEPOSIT_TYPED_DATA_TYPES } from '../../atum/deposit-check.mjs';
-import { preparedFor, PRODUCTION_DEPOSIT_PINS } from '../../test/test-support.mjs';
+import { preparedFor, PRODUCTION_DEPOSIT_PINS, TEST_AGENT } from '../../test/test-support.mjs';
 import { Interface } from 'ethers';
 
 const ARBITRUM_USDC = '0xaf88d065e77c8cC2239327C5EDb3A432268e5831';
@@ -59,7 +59,7 @@ async function sentTypedData(prepared, over = {}) {
     sent = JSON.parse(init.body).params;
     return new Response(JSON.stringify({ error: 'captured' }), { status: 400 });
   };
-  const signer = privySigner({ payer: PAYER, apiUrl: 'https://api.privy.io', appId: 'a', walletId: 'w', authorization: 'x', network: 'eip155:42161', token: ARBITRUM_USDC, pins: PRODUCTION_DEPOSIT_PINS, deadlineAt: Date.now() + 60_000, maxAmount: 1_000_000n, fetch, ...over });
+  const signer = privySigner({ payer: PAYER, apiUrl: 'https://api.privy.io', appId: 'a', walletId: 'w', authorization: 'x', agent: TEST_AGENT, network: 'eip155:42161', token: ARBITRUM_USDC, pins: PRODUCTION_DEPOSIT_PINS, deadlineAt: Date.now() + 60_000, maxAmount: 1_000_000n, fetch, ...over });
   await signer.sign(prepared.sender_auth.signed_messages[0]).catch(() => {});
   return sent;
 }

@@ -1,6 +1,7 @@
 // A SenderSigner backed by a Privy server wallet: the SDK hands it the Permit2
 // deposit message, and Privy's eth_signTypedData_v4 signs it. In a sandboxed agent runtime the credential can be a
-// surrogate that the egress proxy swaps for the real value, so it is sent exactly as given.
+// surrogate that the egress proxy swaps for the real value, so it is sent exactly as given. Each request is
+// signed with the agent's key, the wallet's additional signer, which Privy holds to the deposit-only policy.
 
 import { hashTypedData } from 'viem';
 import { TypedDataEncoder, recoverAddress, getAddress } from 'ethers';
@@ -41,8 +42,8 @@ function setupError(message) {
   return Object.assign(new Error(message), { reason: 'setup' });
 }
 
-/** The error for a failed answer, read by privyAnswer. */
-function privyError(status, body) {
+/** The error for a failed answer, read by privyAnswer; `agent` is the agent's key ({ file }). */
+function privyError(status, body, agent) {
   const { kind, said, privy } = privyAnswer(status, body);
   // Anything not Privy-shaped came from the egress proxy in front of it.
   if (!privy && kind === 'failing') return new Error(`Privy or the network is failing (${said}): re-run; ${NOTHING_OUT}`);
@@ -50,6 +51,7 @@ function privyError(status, body) {
   if (body.code === 'missing_or_invalid_privy_app_id') return setupError(`Privy did not accept the app id: check PRIVY_APP_ID (${said}); ${NOTHING_OUT}`);
   // The real Privy API answers a past privy-request-expiry with a bare 401 that names it.
   if (/privy-request-expiry/.test(body.error)) return new Error('the quote window ran out before Privy signed; nothing was submitted, re-run and approve sooner');
+  if (/signature/i.test(body.error)) return setupError(`Privy refused the agent's signature (${said}): the wallet's signer must be the agent's key (${agent.file}); the wallet admin checks it with status; ${NOTHING_OUT}`);
   if (/invalid wallet id/i.test(body.error)) return setupError(`Privy does not know the wallet: check PRIVY_WALLET_ID (${said}); ${NOTHING_OUT}`);
   if (kind === 'policy') return setupError(`Privy's policy refused the deposit (${said}): the wallet admin checks the wallet's Privy policy; ${NOTHING_OUT}`);
   if (kind === 'failing') return new Error(`Privy is failing (${said}): re-run; ${NOTHING_OUT}`);
@@ -60,12 +62,13 @@ function privyError(status, body) {
 }
 
 /**
- * A SenderSigner for the Privy wallet at `payer`, paying `token` from `network`. Bind it per payment
- * with forPayment: `deadlineAt` (ms since epoch) bounds each sign, since a late signature is refused
- * anyway, and `maxAmount` is the most the deposit may take.
+ * A SenderSigner for the Privy wallet at `payer`, paying `token` from `network`, signing its requests with
+ * `agent`, the agent's key ({ file, key }, as readKeyFile reads it). Bind it per payment with forPayment:
+ * `deadlineAt` (ms since epoch) bounds each sign, since a late signature is refused anyway, and
+ * `maxAmount` is the most the deposit may take.
  */
 export function privySigner(opts) {
-  const { payer, apiUrl, appId, walletId, authorization, network, token, pins, deadlineAt, maxAmount, fetch = globalThis.fetch } = opts;
+  const { payer, apiUrl, appId, walletId, authorization, agent, network, token, pins, deadlineAt, maxAmount, fetch = globalThis.fetch } = opts;
   return {
     network,
     forPayment: (bound) => privySigner({ ...opts, deadlineAt: bound.deadlineAt, maxAmount: bound.maxAmount }),
@@ -77,6 +80,7 @@ export function privySigner(opts) {
       checkDeposit(prehash, { network, token, maxAmount, pins });
       const typedData = privyTypedData(prehash);
       checkDigest(typedData, signedMessage.message);
+      if (!agent?.key) throw new Error("refusing to sign: no agent's key to sign the request with");
       let res;
       let body;
       try {
@@ -87,6 +91,7 @@ export function privySigner(opts) {
           body: { method: 'eth_signTypedData_v4', params: { typed_data: typedData } },
           what: 'deposit signature',
           timeoutMs: Math.max(0, deadlineAt - Date.now()),
+          signWith: agent.key,
         }));
       } catch (err) {
         if (err.kind === 'timeout') {
@@ -96,7 +101,7 @@ export function privySigner(opts) {
         const cause = err.cause ?? err;
         throw new Error(`could not reach Privy (${cause.message}${cause.cause ? `: ${cause.cause.message}` : ''}): re-run; ${NOTHING_OUT}`);
       }
-      if (!res.ok) throw privyError(res.status, body);
+      if (!res.ok) throw privyError(res.status, body, agent);
       const signature = body?.data?.signature;
       if (typeof signature !== 'string') throw new Error(`Privy answered without a signature (${res.status}); ${NOTHING_OUT}, re-run`);
       const signer = recoverAddress(signedMessage.message, signature);
