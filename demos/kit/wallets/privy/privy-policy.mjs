@@ -19,50 +19,55 @@ const APPROVE_ABI = [
 ];
 
 const hex = (n) => `0x${n.toString(16)}`;
+const policyOf = (name, rule) => ({ version: '1.0', name, chain_type: 'ethereum', rules: [rule] });
 
 /**
- * The policy body for POST /v1/policies: allow only a Permit2 deposit of `token` from `network` to the
- * stack's pinned escrow, reserver and releaser (`pins`, as checkDeposit takes them), of at most
- * `maxDeposit`, and the USDC approve of Permit2 for at most `maxApprove`. Privy denies whatever no rule allows.
+ * The agent's policy, a body for POST /v1/policies: allow only a Permit2 deposit of `token` from
+ * `network` to the stack's pinned escrow, reserver and releaser (`pins`, as checkDeposit takes them), of
+ * at most `maxDeposit`. Privy denies whatever no rule allows, the approve included.
  */
-export function demoWalletPolicy({ network, token, pins, maxDeposit, maxApprove }) {
-  const chainId = network.split(':')[1];
+export function depositPolicy({ network, token, pins, maxDeposit }) {
   if (!pins?.escrow || !pins.reserver || !pins.releaser) throw new Error(`the stack pins no settlement vault, reserver and releaser for ${network}`);
   const typedData = { types: DEPOSIT_TYPED_DATA_TYPES, primary_type: DEPOSIT_PRIMARY_TYPE };
   const message = (field, operator, value) => ({ field_source: 'ethereum_typed_data_message', typed_data: typedData, field, operator, value });
-  const calldata = (field, operator, value) => ({ field_source: 'ethereum_calldata', abi: APPROVE_ABI, field, operator, value });
-  return {
-    version: '1.0',
-    name: 'Atum demo wallet: Permit2 deposits and the approve',
-    chain_type: 'ethereum',
-    rules: [
-      {
-        name: 'Permit2 deposit to the Atum escrow',
-        method: 'eth_signTypedData_v4',
-        action: 'ALLOW',
-        conditions: [
-          { field_source: 'ethereum_typed_data_domain', field: 'chainId', operator: 'eq', value: chainId },
-          { field_source: 'ethereum_typed_data_domain', field: 'verifyingContract', operator: 'eq', value: PERMIT2 },
-          message('spender', 'eq', pins.escrow),
-          message('permitted.token', 'eq', token),
-          message('permitted.amount', 'lte', hex(maxDeposit)),
-          message('witness.reserver', 'eq', pins.reserver),
-          message('witness.releaser', 'eq', pins.releaser),
-        ],
-      },
-      {
-        name: 'USDC approve of Permit2',
-        method: 'eth_sendTransaction',
-        action: 'ALLOW',
-        conditions: [
-          { field_source: 'ethereum_transaction', field: 'to', operator: 'eq', value: token },
-          { field_source: 'ethereum_transaction', field: 'chain_id', operator: 'eq', value: chainId },
-          calldata('approve.spender', 'eq', PERMIT2),
-          calldata('approve.amount', 'lte', hex(maxApprove)),
-        ],
-      },
+  return policyOf('Atum demo agent: Permit2 deposits only', {
+    name: 'Permit2 deposit to the Atum escrow',
+    method: 'eth_signTypedData_v4',
+    action: 'ALLOW',
+    conditions: [
+      { field_source: 'ethereum_typed_data_domain', field: 'chainId', operator: 'eq', value: network.split(':')[1] },
+      { field_source: 'ethereum_typed_data_domain', field: 'verifyingContract', operator: 'eq', value: PERMIT2 },
+      message('spender', 'eq', pins.escrow),
+      message('permitted.token', 'eq', token),
+      message('permitted.amount', 'lte', hex(maxDeposit)),
+      message('witness.reserver', 'eq', pins.reserver),
+      message('witness.releaser', 'eq', pins.releaser),
     ],
-  };
+  });
+}
+
+/**
+ * The wallet's own policy, a body for POST /v1/policies: allow only the USDC approve of Permit2 on
+ * `network` for at most `maxApprove`. Privy denies whatever no rule allows, a deposit included.
+ */
+export function approvePolicy({ network, token, maxApprove }) {
+  const calldata = (field, operator, value) => ({ field_source: 'ethereum_calldata', abi: APPROVE_ABI, field, operator, value });
+  return policyOf('Atum demo wallet: the approve of Permit2 only', {
+    name: 'USDC approve of Permit2',
+    method: 'eth_sendTransaction',
+    action: 'ALLOW',
+    conditions: [
+      { field_source: 'ethereum_transaction', field: 'to', operator: 'eq', value: token },
+      { field_source: 'ethereum_transaction', field: 'chain_id', operator: 'eq', value: network.split(':')[1] },
+      calldata('approve.spender', 'eq', PERMIT2),
+      calldata('approve.amount', 'lte', hex(maxApprove)),
+    ],
+  });
+}
+
+/** Both rules in one policy, what `wallet-admin policy` puts on the wallet until the owner-key setup replaces it. */
+export function demoWalletPolicy(params) {
+  return { ...depositPolicy(params), name: 'Atum demo wallet: Permit2 deposits and the approve', rules: [...depositPolicy(params).rules, ...approvePolicy(params).rules] };
 }
 
 // A rule as Privy stores it, minus its id, with object keys sorted and hex strings in lower case: Privy

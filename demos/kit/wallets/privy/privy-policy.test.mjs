@@ -1,7 +1,7 @@
 // Tests for the demo wallet's Privy policy.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { demoWalletPolicy, policyProblems } from './privy-policy.mjs';
+import { approvePolicy, demoWalletPolicy, depositPolicy, policyProblems } from './privy-policy.mjs';
 import { privySigner } from './privy-signer.mjs';
 import { DEPOSIT_TYPED_DATA_TYPES } from '../../atum/deposit-check.mjs';
 import { preparedFor, PRODUCTION_DEPOSIT_PINS } from '../../test/test-support.mjs';
@@ -10,8 +10,11 @@ import { Interface } from 'ethers';
 const ARBITRUM_USDC = '0xaf88d065e77c8cC2239327C5EDb3A432268e5831';
 const PERMIT2 = '0x000000000022D473030F116dDEE9F6B43aC78BA3';
 const PAYER = '0x4D1B67108f3055E5c878212B937ADE895f299A63';
-const policy = () => demoWalletPolicy({ network: 'eip155:42161', token: ARBITRUM_USDC, pins: PRODUCTION_DEPOSIT_PINS, maxDeposit: 101_000n, maxApprove: 2_000_000n });
-const depositRule = () => policy().rules.find((r) => r.method === 'eth_signTypedData_v4');
+const params = { network: 'eip155:42161', token: ARBITRUM_USDC, pins: PRODUCTION_DEPOSIT_PINS, maxDeposit: 101_000n, maxApprove: 2_000_000n };
+const policy = () => demoWalletPolicy(params);
+const agent = () => depositPolicy(params);
+const wallet = () => approvePolicy(params);
+const depositRule = () => agent().rules[0];
 
 // Privy matches a typed-data condition only when its types are exactly the ones signed.
 test('the deposit rule names the typed data types the signer sends', () => {
@@ -62,10 +65,10 @@ async function sentTypedData(prepared, over = {}) {
   return sent;
 }
 
-test('the policy allows the deposit the Privy signer sends', async () => {
+test('the agent\'s policy allows the deposit the Privy signer sends', async () => {
   const sent = await sentTypedData(await preparedFor('you', {}, { payer: PAYER }));
   assert.ok(sent, 'the signer sent typed data');
-  assert.equal(allows(policy(), 'eth_signTypedData_v4', sent), true);
+  assert.equal(allows(agent(), 'eth_signTypedData_v4', sent), true);
 });
 
 const tweaks = {
@@ -79,10 +82,10 @@ const tweaks = {
   'other types': (td) => td.types.DepositWitness.reverse(),
 };
 for (const [what, tweak] of Object.entries(tweaks)) {
-  test(`the policy denies a deposit with ${what}`, async () => {
+  test(`the agent's policy denies a deposit with ${what}`, async () => {
     const sent = await sentTypedData(await preparedFor('you', {}, { payer: PAYER }));
     tweak(sent.typed_data);
-    assert.equal(allows(policy(), 'eth_signTypedData_v4', sent), false);
+    assert.equal(allows(agent(), 'eth_signTypedData_v4', sent), false);
   });
 }
 
@@ -93,17 +96,31 @@ const approveRequest = (amount, over = {}) => ({
   ...over,
 });
 
-test('the policy allows the approve of Permit2 up to 2 USDC, and nothing past it', () => {
-  assert.equal(allows(policy(), 'eth_sendTransaction', approveRequest(2_000_000n)), true);
-  assert.equal(allows(policy(), 'eth_sendTransaction', approveRequest(2_000_001n)), false);
+test('the wallet\'s policy allows the approve of Permit2 up to 2 USDC, and nothing past it', () => {
+  assert.equal(allows(wallet(), 'eth_sendTransaction', approveRequest(2_000_000n)), true);
+  assert.equal(allows(wallet(), 'eth_sendTransaction', approveRequest(2_000_001n)), false);
 });
 
-test('the policy denies an approve to another spender, of another token, on another chain, and any other method', () => {
+test('the wallet\'s policy denies an approve to another spender, of another token, on another chain, and any other method', () => {
   const other = new Interface(['function approve(address,uint256)']).encodeFunctionData('approve', ['0x000000000000000000000000000000000000dEaD', 1n]);
-  assert.equal(allows(policy(), 'eth_sendTransaction', approveRequest(1n, { transaction: { to: ARBITRUM_USDC, data: other } })), false);
-  assert.equal(allows(policy(), 'eth_sendTransaction', approveRequest(1n, { transaction: { ...approveRequest(1n).transaction, to: '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9' } })), false);
-  assert.equal(allows(policy(), 'eth_sendTransaction', approveRequest(1n, { caip2: 'eip155:8453' })), false);
-  assert.equal(allows(policy(), 'personal_sign', approveRequest(1n)), false);
+  assert.equal(allows(wallet(), 'eth_sendTransaction', approveRequest(1n, { transaction: { to: ARBITRUM_USDC, data: other } })), false);
+  assert.equal(allows(wallet(), 'eth_sendTransaction', approveRequest(1n, { transaction: { ...approveRequest(1n).transaction, to: '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9' } })), false);
+  assert.equal(allows(wallet(), 'eth_sendTransaction', approveRequest(1n, { caip2: 'eip155:8453' })), false);
+  assert.equal(allows(wallet(), 'personal_sign', approveRequest(1n)), false);
+});
+
+// The split is the point of the owner-key setup: the agent's key can deposit but not approve, and the
+// wallet's policy, which holds for the owner, allows the approve but no deposit.
+test('the agent\'s policy denies the approve, and the wallet\'s policy denies the deposit', async () => {
+  const sent = await sentTypedData(await preparedFor('you', {}, { payer: PAYER }));
+  assert.equal(allows(agent(), 'eth_sendTransaction', approveRequest(1n)), false);
+  assert.equal(allows(wallet(), 'eth_signTypedData_v4', sent), false);
+  assert.deepEqual([agent().rules.length, wallet().rules.length], [1, 1]);
+});
+
+test('the wallet\'s policy needs no pins, and the agent\'s refuses to be built without them', () => {
+  assert.equal(approvePolicy({ ...params, pins: undefined }).rules.length, 1);
+  assert.throws(() => depositPolicy({ ...params, pins: undefined }), /pins no settlement vault/);
 });
 
 // What Privy answers for the policy it stored: the body as sent, plus ids and a timestamp.
