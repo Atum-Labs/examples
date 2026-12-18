@@ -21,6 +21,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { PaymentGatewayClient } from '@atumlabs/payment-gateway-client';
 import { getAddress } from 'ethers';
 import { privyEnv } from './privy-signer.mjs';
+import { PRIVY_TIMEOUT_MS, privyAnswer, privyFetch } from './privy-api.mjs';
 import { demoWalletPolicy, policyProblems } from './privy-policy.mjs';
 import { PERMIT2 } from '../../atum/deposit-check.mjs';
 import { erc20, runRecords, statusRefunds, walletState } from '../wallet-state.mjs';
@@ -28,44 +29,32 @@ import { txLink } from '../../text.mjs';
 
 export { PERMIT2 };
 export { refundsWaiting, statusRefunds, refundFile } from '../wallet-state.mjs';
-// How long a Privy call may take before it is abandoned (a hung send then gets the same-key retry).
-export const PRIVY_TIMEOUT_MS = 30_000;
+export { PRIVY_TIMEOUT_MS };
 
-/** The wallet as Privy reports it: GET /v1/wallets/<id>. */
-/** GETs `path` from Privy; `what` names the read in errors. */
-async function privyGet({ apiUrl, appId, authorization, fetch = globalThis.fetch, timeoutMs = PRIVY_TIMEOUT_MS }, path, what) {
-  let res;
+/** The error for a failed answer to the `what`, read by privyAnswer. */
+function refusal(what, status, body) {
+  const { kind, said, privy } = privyAnswer(status, body);
+  if (!privy && kind === 'failing') return new Error(`Privy or the network is failing on the ${what} (${said}): re-run`);
+  if (!privy) return new Error(`something other than Privy answered the ${what} (${said}): check PRIVY_API_URL and the network, then re-run`);
+  if (kind === 'failing') return new Error(`Privy is failing on the ${what} (${said}): re-run`);
+  return new Error(`Privy refused the ${what} (${said})`);
+}
+
+/** Sends one request to Privy and returns its JSON answer; any failure names `what`. */
+async function privyCall(privy, request) {
+  let answer;
   try {
-    res = await fetch(`${apiUrl}${path}`, {
-      headers: { authorization, 'privy-app-id': appId },
-      redirect: 'error',
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    answer = await privyFetch(privy, request);
   } catch (err) {
-    if (err.name === 'TimeoutError') throw new Error(`no answer from Privy for the ${what} within ${timeoutMs / 1000} s: re-run`);
+    if (err.kind) throw new Error(`${err.message}: re-run`);
     throw err;
   }
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(`Privy refused the ${what} (${res.status}: ${String(body.error).slice(0, 300)})`);
-  return body;
+  if (!answer.res.ok) throw refusal(request.what, answer.res.status, answer.body);
+  return answer.body ?? {};
 }
 
-const privyWallet = (privy) => privyGet(privy, `/v1/wallets/${privy.walletId}`, 'wallet read');
-const privyPolicy = (privy, policyId) => privyGet(privy, `/v1/policies/${policyId}`, 'policy read');
-
-/** Sends `body` to Privy at `path` with `method`; `what` names the write in errors. */
-async function privyWrite({ apiUrl, appId, authorization, fetch = globalThis.fetch, timeoutMs = PRIVY_TIMEOUT_MS }, method, path, body, what, headers = {}) {
-  const res = await fetch(`${apiUrl}${path}`, {
-    method,
-    headers: { authorization, 'privy-app-id': appId, 'content-type': 'application/json', ...headers },
-    body: JSON.stringify(body),
-    redirect: 'error',
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  const answer = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(`Privy refused the ${what} (${res.status}${answer.code ? ` ${answer.code}` : ''}: ${String(answer.error).slice(0, 300)})`);
-  return answer;
-}
+const privyWallet = (privy) => privyCall(privy, { path: `/v1/wallets/${privy.walletId}`, what: 'wallet read' });
+const privyPolicy = (privy, policyId) => privyCall(privy, { path: `/v1/policies/${policyId}`, what: 'policy read' });
 
 /**
  * What is wrong with the Privy wallet as Privy reports it: the demo needs it at PAYER_ADDRESS with
@@ -108,54 +97,53 @@ export function privyWalletAdmin(source) {
    */
   async function approve({ rpc, privy, payer, amount, force = false }) {
     if (amount > maxApprove && !force) throw new Error(`refusing to approve more than ${whole(maxApprove)} ${symbol} without --force`);
-    const { apiUrl, appId, walletId, authorization, fetch = globalThis.fetch, timeoutMs = PRIVY_TIMEOUT_MS } = privy;
-    const headers = { authorization, 'privy-app-id': appId };
     const wallet = await privyWallet(privy);
     if (getAddress(wallet.address) !== getAddress(payer)) {
-      throw new Error(`PRIVY_WALLET_ID ${walletId} is ${wallet.address}, not PAYER_ADDRESS ${payer}: nothing was sent`);
+      throw new Error(`PRIVY_WALLET_ID ${privy.walletId} is ${wallet.address}, not PAYER_ADDRESS ${payer}: nothing was sent`);
     }
     const { allowance } = await readWallet(rpc, payer);
     const check = approveNeeded(allowance, amount);
     if (!check.needed) return { sent: false, reason: check.reason };
     const key = `atum-demo-approve-${randomUUID()}`;
     const send = () =>
-      fetch(`${apiUrl}/v1/wallets/${walletId}/rpc`, {
+      privyFetch(privy, {
         method: 'POST',
-        headers: { ...headers, 'privy-idempotency-key': key, 'content-type': 'application/json' },
-        body: JSON.stringify({
+        path: `/v1/wallets/${privy.walletId}/rpc`,
+        headers: { 'privy-idempotency-key': key },
+        body: {
           method: 'eth_sendTransaction',
           caip2: network,
           params: { transaction: { to: token, data: erc20.encodeFunctionData('approve', [PERMIT2, amount]) } },
-        }),
-        redirect: 'error',
-        signal: AbortSignal.timeout(timeoutMs),
+        },
+        what: 'approve',
       });
     let res;
+    let body;
     let retried = false;
     try {
-      res = await send();
+      ({ res, body } = await send());
     } catch {
       // No answer: the transaction may be out. The same key makes Privy replay it, not send another.
       retried = true;
       try {
-        res = await send();
+        ({ res, body } = await send());
       } catch (err) {
-        throw new Error(`no answer from Privy for the approve (${err.message}${err.cause ? `: ${err.cause.message}` : ''}): it may be out, run status before sending again`);
+        const cause = err.cause ?? err;
+        throw new Error(`no answer from Privy for the approve (${cause.message}${cause.cause ? `: ${cause.cause.message}` : ''}): it may be out, run status before sending again`);
       }
     }
-    const body = await res.json().catch(() => undefined);
     const hash = body?.data?.hash;
+    const { kind, said, privy: fromPrivy } = privyAnswer(res.status, body);
     // A Privy-shaped 4xx is a refusal; anything else that isn't a hash may still mean the send went out.
     // On the retry even a refusal may not be final: the first send got no answer, so it may be out.
-    if (retried && typeof hash !== 'string' && typeof body?.error === 'string') {
-      throw new Error(`Privy refused the retry (${res.status}${body.code ? ` ${body.code}` : ''}: ${body.error.slice(0, 300)}): the first send may be out, run status before sending again`);
+    if (retried && typeof hash !== 'string' && fromPrivy) {
+      throw new Error(`Privy refused the retry (${said}): the first send may be out, run status before sending again`);
     }
-    // Privy's answer for a request its policy denies is undocumented: any 4xx naming a policy is read as one.
-    if (res.status >= 400 && res.status < 500 && typeof body?.error === 'string' && /polic/i.test(`${body.error} ${body.code ?? ''}`)) {
-      throw new Error(`Privy's policy refused the approve (${res.status}${body.code ? ` ${body.code}` : ''}: ${body.error.slice(0, 300)}): the demo policy allows only approve(Permit2) of at most ${whole(maxApprove)} ${symbol}; check it with status`);
+    if (!res.ok && kind === 'policy') {
+      throw new Error(`Privy's policy refused the approve (${said}): the demo policy allows only approve(Permit2) of at most ${whole(maxApprove)} ${symbol}; check it with status`);
     }
-    if (res.status >= 400 && res.status < 500 && typeof body?.error === 'string') {
-      throw new Error(`Privy refused the approve (${res.status}${body.code ? ` ${body.code}` : ''}: ${body.error.slice(0, 300)}): check the ETH balance with status`);
+    if (!res.ok && kind === 'refused') {
+      throw new Error(`Privy refused the approve (${said}): check the ETH balance with status`);
     }
     if (!res.ok || typeof hash !== 'string') {
       throw new Error(`Privy did not confirm the approve (${res.status}): it may be out, run status before sending again`);
@@ -177,8 +165,8 @@ export function privyWalletAdmin(source) {
     if (current && wallet.policy_ids.length === 1 && !policyProblems(await privyPolicy(privy, current), policy).length) {
       return { changed: false, policyId: current };
     }
-    const created = await privyWrite(privy, 'POST', '/v1/policies', policy, 'policy create', { 'privy-idempotency-key': `atum-demo-policy-${randomUUID()}` });
-    await privyWrite(privy, 'PATCH', `/v1/wallets/${privy.walletId}`, { policy_ids: [created.id] }, `attach of policy ${created.id}`);
+    const created = await privyCall(privy, { method: 'POST', path: '/v1/policies', body: policy, what: 'policy create', headers: { 'privy-idempotency-key': `atum-demo-policy-${randomUUID()}` } });
+    await privyCall(privy, { method: 'PATCH', path: `/v1/wallets/${privy.walletId}`, body: { policy_ids: [created.id] }, what: `attach of policy ${created.id}` });
     return { changed: true, policyId: created.id };
   }
 

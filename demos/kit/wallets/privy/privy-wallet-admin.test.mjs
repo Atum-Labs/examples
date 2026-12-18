@@ -564,7 +564,7 @@ test('status --payment saves a waiting refund when Privy refuses the wallet read
     });
     assert.ok(existsSync(path.join(runsDir, 'refund-available-0xcc.json')));
     assert.equal(code, 1);
-    assert.ok(printed.some((line) => /problem: the Privy wallet was not checked: Privy refused the wallet read \(404/.test(line)), printed.join('\n'));
+    assert.ok(printed.some((line) => /problem: the Privy wallet was not checked: something other than Privy answered the wallet read \(404\): check PRIVY_API_URL/.test(line)), printed.join('\n'));
   } finally {
     stub.close();
   }
@@ -751,6 +751,19 @@ test('setUpPolicy refuses a wallet that is not at PAYER_ADDRESS, before changing
 
   await assert.rejects(setUpPolicy({ privy: privyOpts(privy.fetch), payer: WALLET }), /is 0x1111111111111111111111111111111111111111, not PAYER_ADDRESS .*: nothing was changed/);
   assert.equal(privy.writes().length, 0);
+});
+
+test('a hung policy create says which Privy call got no answer', { timeout: 5000 }, async () => {
+  const privy = policyPrivy({});
+  const fetch = (url, init) => (init?.method === 'POST' ? hangs(url, init) : privy.fetch(url, init));
+
+  await assert.rejects(setUpPolicy({ privy: { ...privyOpts(fetch), timeoutMs: 50 }, payer: WALLET }), /no answer from Privy for the policy create within 0\.05 s: re-run/);
+});
+
+test('a refused wallet read keeps Privy\'s error code', async () => {
+  const fetch = async () => json(404, { error: 'Invalid wallet id', code: 'invalid_data' });
+
+  await assert.rejects(setUpPolicy({ privy: privyOpts(fetch), payer: WALLET }), /Privy refused the wallet read \(404 invalid_data: Invalid wallet id\)/);
 });
 
 test('setUpPolicy attaches nothing when Privy refuses the policy', async () => {

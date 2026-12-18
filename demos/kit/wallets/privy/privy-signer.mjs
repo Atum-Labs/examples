@@ -5,6 +5,7 @@
 import { hashTypedData } from 'viem';
 import { TypedDataEncoder, recoverAddress, getAddress } from 'ethers';
 import { PERMIT2_DOMAIN_TYPE, checkDeposit } from '../../atum/deposit-check.mjs';
+import { privyAnswer, privyFetch } from './privy-api.mjs';
 
 /** The SDK's prehash in the shape Privy takes: snake-case primary_type, number chainId, explicit domain type. */
 function privyTypedData(prehash) {
@@ -40,18 +41,18 @@ function setupError(message) {
   return Object.assign(new Error(message), { reason: 'setup' });
 }
 
-/** The error for a Privy answer that isn't a signature. */
+/** The error for a failed answer, read by privyAnswer. */
 function privyError(status, body) {
-  const text = String(body.error);
-  const said = `${status}${body.code ? ` ${body.code}` : ''}: ${text.length > 300 ? `${text.slice(0, 300)}...` : text}`;
+  const { kind, said, privy } = privyAnswer(status, body);
+  // Anything not Privy-shaped came from the egress proxy in front of it.
+  if (!privy && kind === 'failing') return new Error(`Privy or the network is failing (${said}): re-run; ${NOTHING_OUT}`);
+  if (!privy) return new Error(`the network gate answered instead of Privy (${said}): approve the request to api.privy.io and re-run; ${NOTHING_OUT}`);
   if (body.code === 'missing_or_invalid_privy_app_id') return setupError(`Privy did not accept the app id: check PRIVY_APP_ID (${said}); ${NOTHING_OUT}`);
   // The real Privy API answers a past privy-request-expiry with a bare 401 that names it.
-  if (/privy-request-expiry/.test(text)) return new Error('the quote window ran out before Privy signed; nothing was submitted, re-run and approve sooner');
-  if (/invalid wallet id/i.test(text)) return setupError(`Privy does not know the wallet: check PRIVY_WALLET_ID (${said}); ${NOTHING_OUT}`);
-  // A Privy wallet policy denies what it doesn't allow; Privy's answer for that
-  // is undocumented, so any 4xx naming a policy is read as one rather than as a bad credential.
-  if (status < 500 && /polic/i.test(`${text} ${body.code ?? ''}`)) return setupError(`Privy's policy refused the deposit (${said}): the wallet admin checks the wallet's Privy policy; ${NOTHING_OUT}`);
-  if (status >= 500) return new Error(`Privy is failing (${said}): re-run; ${NOTHING_OUT}`);
+  if (/privy-request-expiry/.test(body.error)) return new Error('the quote window ran out before Privy signed; nothing was submitted, re-run and approve sooner');
+  if (/invalid wallet id/i.test(body.error)) return setupError(`Privy does not know the wallet: check PRIVY_WALLET_ID (${said}); ${NOTHING_OUT}`);
+  if (kind === 'policy') return setupError(`Privy's policy refused the deposit (${said}): the wallet admin checks the wallet's Privy policy; ${NOTHING_OUT}`);
+  if (kind === 'failing') return new Error(`Privy is failing (${said}): re-run; ${NOTHING_OUT}`);
   if (status === 401 || status === 403) {
     return setupError(`Privy refused the credential (${said}): fetch a fresh surrogate for the Privy credential into PRIVY_AUTHORIZATION; ${NOTHING_OUT}`);
   }
@@ -77,32 +78,25 @@ export function privySigner(opts) {
       const typedData = privyTypedData(prehash);
       checkDigest(typedData, signedMessage.message);
       let res;
+      let body;
       try {
-        res = await fetch(`${apiUrl}/v1/wallets/${walletId}/rpc`, {
+        ({ res, body } = await privyFetch({ apiUrl, appId, authorization, fetch }, {
           method: 'POST',
-          headers: { authorization, 'privy-app-id': appId, 'privy-request-expiry': String(deadlineAt), 'content-type': 'application/json' },
-          body: JSON.stringify({ method: 'eth_signTypedData_v4', params: { typed_data: typedData } }),
-          redirect: 'error',
-          signal: AbortSignal.timeout(Math.max(0, deadlineAt - Date.now())),
-        });
+          path: `/v1/wallets/${walletId}/rpc`,
+          headers: { 'privy-request-expiry': String(deadlineAt) },
+          body: { method: 'eth_signTypedData_v4', params: { typed_data: typedData } },
+          what: 'deposit signature',
+          timeoutMs: Math.max(0, deadlineAt - Date.now()),
+        }));
       } catch (err) {
-        if (err.name === 'TimeoutError') {
+        if (err.kind === 'timeout') {
           throw new Error('the quote window ran out waiting for Privy (an approval prompt?); nothing was submitted, re-run and approve sooner');
         }
-        if (/redirect/i.test(err.cause?.message ?? '')) throw new Error(`Privy answered with a redirect, not followed with the credential; ${NOTHING_OUT}`);
-        throw new Error(`could not reach Privy (${err.message}${err.cause ? `: ${err.cause.message}` : ''}): re-run; ${NOTHING_OUT}`);
+        if (err.kind === 'redirect') throw new Error(`Privy answered with a redirect, not followed with the credential; ${NOTHING_OUT}`);
+        const cause = err.cause ?? err;
+        throw new Error(`could not reach Privy (${cause.message}${cause.cause ? `: ${cause.cause.message}` : ''}): re-run; ${NOTHING_OUT}`);
       }
-      const body = await res.json().catch(() => undefined);
-      if (!res.ok) {
-        // Privy answers errors as { error, code? }; anything else came from the egress proxy in front of it.
-        if (typeof body?.error !== 'string' && res.status >= 500) {
-          throw new Error(`Privy or the network is failing (${res.status}): re-run; ${NOTHING_OUT}`);
-        }
-        if (typeof body?.error !== 'string') {
-          throw new Error(`the network gate answered instead of Privy (${res.status}): approve the request to api.privy.io and re-run; ${NOTHING_OUT}`);
-        }
-        throw privyError(res.status, body);
-      }
+      if (!res.ok) throw privyError(res.status, body);
       const signature = body?.data?.signature;
       if (typeof signature !== 'string') throw new Error(`Privy answered without a signature (${res.status}); ${NOTHING_OUT}, re-run`);
       const signer = recoverAddress(signedMessage.message, signature);
