@@ -2,6 +2,8 @@
 // with privyWalletAdmin(source), naming its source chain, token and limits, and runs its main from a
 // shell script of its own.
 //
+//   wallet-admin keys                       makes the wallet admin's and the agent's authorization keys
+//                                           (admin.key, agent.key); never replaces one (no Privy call)
 //   wallet-admin balance                    USDC, allowance, ETH, payments covered (no Privy call)
 //   wallet-admin status [--payment <id>...] balance, plus the Privy wallet as set up (demo policy) and refunds waiting:
 //                                           the runs here plus each payment given (runs made in the agent)
@@ -11,7 +13,8 @@
 //                                           (the demo policy refuses more too)
 //
 // Config (env): PAYER_ADDRESS; optional <source.rpcSetting>, PAY_X402_RUNS; GATEWAY_URL for status (its
-// refund scan; without it status exits 1); PRIVY_APP_ID, PRIVY_WALLET_ID and PRIVY_APP_SECRET (or PRIVY_AUTHORIZATION) for status, policy and approve. Exits 1 when something
+// refund scan; without it status exits 1); PRIVY_APP_ID, PRIVY_WALLET_ID and PRIVY_APP_SECRET (or PRIVY_AUTHORIZATION) for status, policy and approve;
+// PRIVY_KEYS_DIR for where the keys are (default ~/.atum-demo/privy), keys needing nothing else. Exits 1 when something
 // needs fixing. Demo code: `balance` is the read the skill can run, the rest is for a laptop.
 import { randomUUID } from 'node:crypto';
 import { writeFileSync, mkdirSync } from 'node:fs';
@@ -22,6 +25,7 @@ import { PaymentGatewayClient } from '@atumlabs/payment-gateway-client';
 import { getAddress } from 'ethers';
 import { privyEnv } from './privy-signer.mjs';
 import { PRIVY_TIMEOUT_MS, privyAnswer, privyFetch } from './privy-api.mjs';
+import { createKeyFiles, keysDir } from './privy-auth.mjs';
 import { demoWalletPolicy, policyProblems } from './privy-policy.mjs';
 import { PERMIT2 } from '../../atum/deposit-check.mjs';
 import { erc20, runRecords, statusRefunds, walletState } from '../wallet-state.mjs';
@@ -188,6 +192,15 @@ export function privyWalletAdmin(source) {
     const { positionals, values } = parseArgs({ args: argv, allowPositionals: true, options: { amount: { type: 'string' }, payment: { type: 'string', multiple: true, default: [] } } });
     const [command] = positionals;
     if (values.payment.length && command !== 'status') throw new Error('--payment goes with status only');
+
+    if (command === 'keys') {
+      const { admin, agent } = createKeyFiles(keysDir(env));
+      console.log(`the wallet admin's key: ${admin.file} (public key ${admin.publicKey})`);
+      console.log(`the agent's key: ${agent.file} (public key ${agent.publicKey})`);
+      console.log(`back up ${admin.file}: once it owns the Privy wallet, only it can change the wallet or its policies`);
+      return 0;
+    }
+
     const cfg = adminConfig(env);
     const rpc = (method, params) => jsonRpc(cfg.rpcUrl, method, params);
     const problems = [];
@@ -214,7 +227,7 @@ export function privyWalletAdmin(source) {
         else console.log(`approve mined in block ${Number(receipt.blockNumber)}, status ${receipt.status === '0x1' ? 'success' : 'reverted'}`);
       }
     } else if (command !== 'balance' && command !== 'status') {
-      throw new Error('usage: wallet-admin balance | status [--payment <id>...] | policy | approve --amount <units>');
+      throw new Error('usage: wallet-admin keys | balance | status [--payment <id>...] | policy | approve --amount <units>');
     }
 
     // status checks the refunds first: the wallet admin's lookup of a payment made in the agent needs only

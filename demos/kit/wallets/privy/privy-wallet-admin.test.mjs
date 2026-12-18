@@ -6,7 +6,8 @@ import { testWalletAdmin, TEST_SOURCE } from '../../test/test-support.mjs';
 
 const { walletReport, readWallet, approve, adminConfig, main, policy: DEMO_POLICY, setUpPolicy } = testWalletAdmin();
 const ARBITRUM_USDC = TEST_SOURCE.token;
-import { mkdtempSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, readFileSync, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { authorizationKey, publicKeyOf } from './privy-auth.mjs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Interface } from 'ethers';
@@ -785,4 +786,45 @@ test('policy creates and attaches the demo policy in place of another one', asyn
   } finally {
     stub.close();
   }
+});
+
+// keys: the wallet admin's and the agent's authorization keys, made once.
+const keysEnv = () => ({ PRIVY_KEYS_DIR: path.join(mkdtempSync(path.join(tmpdir(), 'wallet-admin-keys-')), 'privy') });
+const keyFile = (env, name) => path.join(env.PRIVY_KEYS_DIR, name);
+
+test('keys makes two different P-256 keys only their owner can read, and prints only their public keys', async () => {
+  const env = keysEnv();
+  const { code, printed } = await runMain(['keys'], env);
+  assert.equal(code, 0);
+  assert.equal(statSync(env.PRIVY_KEYS_DIR).mode & 0o777, 0o700);
+  const keys = ['admin.key', 'agent.key'].map((name) => {
+    assert.equal(statSync(keyFile(env, name)).mode & 0o777, 0o600, name);
+    const text = readFileSync(keyFile(env, name), 'utf8');
+    assert.ok(!printed.join('\n').includes(text.trim().replace('wallet-auth:', '')), `${name}'s private key was printed`);
+    return publicKeyOf(authorizationKey(text));
+  });
+  assert.notEqual(keys[0], keys[1]);
+  assert.equal(printed[0], `the wallet admin's key: ${keyFile(env, 'admin.key')} (public key ${keys[0]})`);
+  assert.equal(printed[1], `the agent's key: ${keyFile(env, 'agent.key')} (public key ${keys[1]})`);
+  assert.match(printed[2], /^back up .*admin\.key: once it owns the Privy wallet, only it can change the wallet or its policies$/);
+});
+
+test('keys needs no wallet or Privy settings', async () => {
+  const { code } = await runMain(['keys'], keysEnv());
+  assert.equal(code, 0);
+});
+
+test('keys never replaces a key, and writes nothing when either is there', async () => {
+  const env = keysEnv();
+  await runMain(['keys'], env);
+  const before = ['admin.key', 'agent.key'].map((name) => readFileSync(keyFile(env, name), 'utf8'));
+  await assert.rejects(runMain(['keys'], env), /refusing to replace .*admin\.key and .*agent\.key/);
+  assert.deepEqual(['admin.key', 'agent.key'].map((name) => readFileSync(keyFile(env, name), 'utf8')), before);
+
+  const onlyAgent = keysEnv();
+  mkdirSync(onlyAgent.PRIVY_KEYS_DIR);
+  writeFileSync(keyFile(onlyAgent, 'agent.key'), 'kept\n');
+  await assert.rejects(runMain(['keys'], onlyAgent), /refusing to replace .*agent\.key: a key Privy already knows can't be made again/);
+  assert.equal(existsSync(keyFile(onlyAgent, 'admin.key')), false);
+  assert.equal(readFileSync(keyFile(onlyAgent, 'agent.key'), 'utf8'), 'kept\n');
 });

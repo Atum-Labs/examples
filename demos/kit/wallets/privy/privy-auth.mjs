@@ -3,8 +3,13 @@
 // ECDSA P-256 over SHA-256, DER-encoded and base64. Keys are Privy's formats: the private key as
 // "wallet-auth:" and base64 PKCS8 DER, the public key as base64 SPKI DER.
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import path from 'node:path';
 
 const PREFIX = 'wallet-auth:';
+// The wallet admin's key owns the wallet; the agent's signs deposits only.
+export const KEY_FILES = { admin: 'admin.key', agent: 'agent.key' };
 // Only these headers are signed; the credential, content-type and the rest are not.
 const SIGNED_HEADERS = ['privy-app-id', 'privy-idempotency-key', 'privy-request-expiry'];
 
@@ -43,6 +48,27 @@ export function newAuthorizationKey() {
     privateKey: `${PREFIX}${privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64')}`,
     publicKey: publicKey.export({ format: 'der', type: 'spki' }).toString('base64'),
   };
+}
+
+/** Where the key files are: PRIVY_KEYS_DIR, or ~/.atum-demo/privy. */
+export function keysDir(env) {
+  return env.PRIVY_KEYS_DIR || path.join(homedir(), '.atum-demo', 'privy');
+}
+
+/**
+ * Makes a new admin and agent key in `dir`, each readable by its owner only, and returns
+ * { admin, agent }, each { file, publicKey }. Refuses, writing nothing, when either file is there.
+ */
+export function createKeyFiles(dir) {
+  const files = Object.fromEntries(Object.entries(KEY_FILES).map(([role, name]) => [role, path.join(dir, name)]));
+  const there = Object.values(files).filter((file) => existsSync(file));
+  if (there.length) throw new Error(`refusing to replace ${there.join(' and ')}: a key Privy already knows can't be made again; to start over, move it aside first`);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return Object.fromEntries(Object.entries(files).map(([role, file]) => {
+    const pair = newAuthorizationKey();
+    writeFileSync(file, `${pair.privateKey}\n`, { flag: 'wx', mode: 0o600 });
+    return [role, { file, publicKey: pair.publicKey }];
+  }));
 }
 
 /**
