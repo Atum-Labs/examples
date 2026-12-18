@@ -597,6 +597,45 @@ test('status --payment saves a waiting refund when the Arbitrum RPC is down', as
   }
 });
 
+// A run as the purchase flow leaves it: merchant.json first, then its events, the last one `tail`.
+const writeRun = (runsDir, name, events, tail = '') => {
+  const dir = path.join(runsDir, name);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, 'merchant.json'), JSON.stringify({ url: 'https://merchant.example/data' }));
+  writeFileSync(path.join(dir, 'events.jsonl'), events.map((e) => `${JSON.stringify(e)}\n`).join('') + tail);
+  return dir;
+};
+
+test('status saves the refund waiting for a run in the runs dir next to that run', async () => {
+  const waiting = { status: 'refund_available', refund_signature: { signature: '0x5151' } };
+  const stub = await statusStub({ statuses: { '0xaa': waiting } });
+  const runsDir = mkdtempSync(path.join(tmpdir(), 'wallet-admin-'));
+  const dir = writeRun(runsDir, 'run-1', [{ event: 'start' }, { event: 'payment', paymentId: '0xaa' }]);
+  try {
+    const { code, printed } = await runMain(['status'], { PAYER_ADDRESS: WALLET, ARBITRUM_RPC_URL: `${stub.url}/rpc`, GATEWAY_URL: stub.url, PAY_X402_RUNS: runsDir });
+    assert.deepEqual(JSON.parse(readFileSync(path.join(dir, 'refund-available.json'), 'utf8')), waiting);
+    assert.ok(printed.includes(`refunds waiting: 1 (1 runs in ${runsDir}, 0 payments given)`), printed.join('\n'));
+    assert.equal(code, 1);
+  } finally {
+    stub.close();
+  }
+});
+
+// A record cut off mid-line by a crash may hide a purchase still live: status names it for a person.
+test('status refuses a run record cut off mid-line, naming its run dir', async () => {
+  const stub = await statusStub();
+  const runsDir = mkdtempSync(path.join(tmpdir(), 'wallet-admin-'));
+  writeRun(runsDir, 'run-1', [{ event: 'start' }, { event: 'payment', paymentId: '0xaa' }]);
+  const cut = writeRun(runsDir, 'run-2', [{ event: 'start' }], '{"event":"payment","paym');
+  try {
+    const err = await runMain(['status'], { PAYER_ADDRESS: WALLET, ARBITRUM_RPC_URL: `${stub.url}/rpc`, GATEWAY_URL: stub.url, PAY_X402_RUNS: runsDir }).catch((e) => e);
+    assert.equal(err.reason, 'wallet-admin');
+    assert.match(err.message, new RegExp(`^the run record in ${cut} can't be read \\(.*\\); nothing more was done$`));
+  } finally {
+    stub.close();
+  }
+});
+
 // The env for main against the stub: Arbitrum RPC and Privy both on loopback.
 const stubEnv = (stub, over = {}) => ({
   PAYER_ADDRESS: WALLET,

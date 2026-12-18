@@ -1,7 +1,6 @@
 // A payer wallet's state on its source chain, whatever holds its key: the token balance, the Permit2
 // allowance, gas, and whether the account has code. Every wallet admin in the kit reads and reports it
 // the same way.
-import { readdirSync, readFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { formatEther, formatUnits, Interface } from 'ethers';
 import { PERMIT2 } from '../atum/deposit-check.mjs';
@@ -11,16 +10,6 @@ export const erc20 = new Interface([
   'function allowance(address owner, address spender) view returns (uint256)',
   'function approve(address spender, uint256 amount) returns (bool)',
 ]);
-
-/** The purchase flow's run records in `runsDir` ({ dir, events }), for the refunds a wallet admin checks. */
-export function runRecords(runsDir) {
-  if (!existsSync(runsDir)) return [];
-  return readdirSync(runsDir).flatMap((name) => {
-    const file = path.join(runsDir, name, 'events.jsonl');
-    if (!existsSync(file)) return [];
-    return [{ dir: path.join(runsDir, name), events: readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) }];
-  });
-}
 
 /**
  * The payments whose status is refund_available, each with its run dir (if it has one here) and that

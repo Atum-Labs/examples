@@ -29,7 +29,8 @@ import { createKeyFiles, keysDir, readKeyFiles } from './privy-auth.mjs';
 import { approvePolicy, depositPolicy } from './privy-policy.mjs';
 import { readSetup, setUp, setupProblems } from './privy-setup.mjs';
 import { PERMIT2 } from '../../atum/deposit-check.mjs';
-import { erc20, runRecords, statusRefunds, walletState } from '../wallet-state.mjs';
+import { erc20, statusRefunds, walletState } from '../wallet-state.mjs';
+import { readRuns } from '../../runs/run-record.mjs';
 import { txLink } from '../../text.mjs';
 
 export { PERMIT2 };
@@ -224,7 +225,7 @@ export function privyWalletAdmin(source) {
     if (command === 'status') {
       const client = cfg.gateway && new PaymentGatewayClient({ BASE: cfg.gateway });
       const refunds = await statusRefunds({
-        runs: runRecords(cfg.runsDir),
+        runs: readRuns(cfg.runsDir),
         getStatus: (paymentId) => client.payments.getPaymentStatus({ paymentId }),
         paymentIds: values.payment,
         runsDir: cfg.runsDir,
