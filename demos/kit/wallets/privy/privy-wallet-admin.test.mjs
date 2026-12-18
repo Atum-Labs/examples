@@ -140,13 +140,12 @@ test('approve takes up to 2 USDC', async () => {
   assert.equal((await approve({ rpc: fakeRpc({ allowance: 0n }).rpc, privy: privyOpts(privy.fetch), payer: WALLET, amount: 2_000_000n })).sent, true);
 });
 
-test('approve refuses more than 2 USDC without force, before calling anything', async () => {
+test('approve refuses more than 2 USDC, before calling anything', async () => {
   const privy = fakePrivy();
   const { rpc, calls } = fakeRpc({ allowance: 0n });
 
-  await assert.rejects(approve({ rpc, privy: privyOpts(privy.fetch), payer: WALLET, amount: 2_000_001n }), /refusing to approve more than 2 USDC without --force/);
+  await assert.rejects(approve({ rpc, privy: privyOpts(privy.fetch), payer: WALLET, amount: 2_000_001n }), /refusing to approve more than 2 USDC: the demo policy allows no more/);
   assert.equal(privy.calls.length + calls.length, 0);
-  assert.equal((await approve({ rpc, privy: privyOpts(privy.fetch), payer: WALLET, amount: 2_000_001n, force: true })).sent, true);
 });
 
 // No answer means the transaction may be out: the retry reuses the key, so Privy replays the first
@@ -410,12 +409,6 @@ test('approve leaves an allowance within the cap that already covers the amount'
   assert.equal(privy.sends().length, 0);
 });
 
-test('a forced approve does not resend when the allowance already equals the amount', async () => {
-  const privy = fakePrivy();
-  assert.equal((await approve({ rpc: fakeRpc({ allowance: 5_000_000n }).rpc, privy: privyOpts(privy.fetch), payer: WALLET, amount: 5_000_000n, force: true })).sent, false);
-  assert.equal(privy.sends().length, 0);
-});
-
 // An answer that doesn't confirm the send (an edge error page, no hash) may still mean it went out.
 for (const [name, answer] of [
   ['a 502 page', () => new Response('<html>502 Bad Gateway</html>', { status: 502, headers: { 'content-type': 'text/html' } })],
@@ -601,17 +594,12 @@ const stubEnv = (stub, over = {}) => ({
   ...over,
 });
 
-// The 2 USDC cap is enforced in approve(); this checks main hands --amount and --force to it as given.
-test('approve --amount above 2 USDC with --force sends one approve of that amount', async () => {
+// Nothing lifts the 2 USDC cap: the demo policy would refuse more anyway.
+test('approve --force is not an option, and sends nothing', async () => {
   const stub = await statusStub({ privy: true });
   try {
-    const { code, printed } = await runMain(['approve', '--amount', '2000001', '--force'], stubEnv(stub));
-    assert.equal(stub.privySends.length, 1);
-    const [spender, amount] = new Interface(['function approve(address,uint256)']).decodeFunctionData('approve', stub.privySends[0].params.transaction.data);
-    assert.equal(spender, PERMIT2);
-    assert.equal(amount, 2_000_001n);
-    assert.ok(printed.some((line) => /approve mined in block 16, status success/.test(line)), printed.join('\n'));
-    assert.equal(code, 0);
+    await assert.rejects(runMain(['approve', '--amount', '2000001', '--force'], stubEnv(stub)), /Unknown option '--force'/);
+    assert.equal(stub.privySends.length, 0);
   } finally {
     stub.close();
   }

@@ -8,7 +8,7 @@
 //   wallet-admin policy                     gives the Privy wallet the demo policy: Permit2 deposits to the Atum
 //                                           escrow and the approve below, nothing else (privy-policy.mjs)
 //   wallet-admin approve --amount <units>   USDC approve(Permit2, amount) from the Privy wallet, at most 2 USDC
-//                                           unless --force (above that the demo policy refuses it too)
+//                                           (the demo policy refuses more too)
 //
 // Config (env): PAYER_ADDRESS; optional <source.rpcSetting>, PAY_X402_RUNS; GATEWAY_URL for status (its
 // refund scan; without it status exits 1); PRIVY_APP_ID, PRIVY_WALLET_ID and PRIVY_APP_SECRET (or PRIVY_AUTHORIZATION) for status, policy and approve. Exits 1 when something
@@ -88,15 +88,17 @@ export function privyWalletAdmin(source) {
   const { network, token, symbol, decimals, chainName, depositPins, maxDeposit, maxApprove, rpcSetting, defaultRpc, defaultRunsDir } = source;
   const { whole, walletReport, readWallet, jsonRpc, approveNeeded } = walletState(source);
   // The policy the wallet carries on Privy's side: Permit2 deposits of at most one payment, and the
-  // approve of Permit2 up to the cap (so --force above it needs the policy changed first).
+  // approve of Permit2 up to the cap.
   const policy = demoWalletPolicy({ network, token, pins: depositPins, maxDeposit, maxApprove });
 
   /**
    * Sends approve(Permit2, amount) of the token from the Privy wallet at `payer`, through Privy's
    * eth_sendTransaction (the wallet pays the gas). `privy`: { apiUrl, appId, walletId, authorization, fetch }.
    */
-  async function approve({ rpc, privy, payer, amount, force = false }) {
-    if (amount > maxApprove && !force) throw new Error(`refusing to approve more than ${whole(maxApprove)} ${symbol} without --force`);
+  async function approve({ rpc, privy, payer, amount }) {
+    if (amount > maxApprove) {
+      throw new Error(`refusing to approve more than ${whole(maxApprove)} ${symbol}: the demo policy allows no more; a larger allowance needs the stack's maxApprove raised, which changes the policy too`);
+    }
     const wallet = await privyWallet(privy);
     if (getAddress(wallet.address) !== getAddress(payer)) {
       throw new Error(`PRIVY_WALLET_ID ${privy.walletId} is ${wallet.address}, not PAYER_ADDRESS ${payer}: nothing was sent`);
@@ -183,7 +185,7 @@ export function privyWalletAdmin(source) {
   }
 
   async function main(argv = process.argv.slice(2), env = process.env) {
-    const { positionals, values } = parseArgs({ args: argv, allowPositionals: true, options: { amount: { type: 'string' }, force: { type: 'boolean', default: false }, payment: { type: 'string', multiple: true, default: [] } } });
+    const { positionals, values } = parseArgs({ args: argv, allowPositionals: true, options: { amount: { type: 'string' }, payment: { type: 'string', multiple: true, default: [] } } });
     const [command] = positionals;
     if (values.payment.length && command !== 'status') throw new Error('--payment goes with status only');
     const cfg = adminConfig(env);
@@ -198,7 +200,7 @@ export function privyWalletAdmin(source) {
 
     if (command === 'approve') {
       if (!/^[0-9]+$/.test(values.amount ?? '')) throw new Error(`approve needs --amount <${symbol} atomic units>, e.g. ${10n ** BigInt(decimals)} for 1 ${symbol}`);
-      const out = await approve({ rpc, privy: cfg.privy(), payer: cfg.payer, amount: BigInt(values.amount), force: values.force });
+      const out = await approve({ rpc, privy: cfg.privy(), payer: cfg.payer, amount: BigInt(values.amount) });
       if (!out.sent) {
         console.log(`nothing sent: ${out.reason}`);
       } else {
@@ -212,7 +214,7 @@ export function privyWalletAdmin(source) {
         else console.log(`approve mined in block ${Number(receipt.blockNumber)}, status ${receipt.status === '0x1' ? 'success' : 'reverted'}`);
       }
     } else if (command !== 'balance' && command !== 'status') {
-      throw new Error('usage: wallet-admin balance | status [--payment <id>...] | policy | approve --amount <units> [--force]');
+      throw new Error('usage: wallet-admin balance | status [--payment <id>...] | policy | approve --amount <units>');
     }
 
     // status checks the refunds first: the wallet admin's lookup of a payment made in the agent needs only
