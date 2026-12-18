@@ -1,6 +1,7 @@
-// A fake of the Privy API the wallet admin uses, as Privy documents it: wallets, key quorums and
-// policies. A change to a wallet with an owner needs a valid privy-authorization-signature from the
-// owner's key; a create with an idempotency key it has seen answers what it made the first time.
+// A fake of the Privy API the kit uses, as Privy documents it: wallets, key quorums, policies and a
+// wallet's rpc. A change to a wallet with an owner needs a valid privy-authorization-signature from the
+// owner's key, and its rpc one from the owner's or an additional signer's; a create with an idempotency
+// key it has seen answers what it made the first time. Policies are stored, not enforced.
 import { createPublicKey, verify } from 'node:crypto';
 import { signaturePayload } from '../wallets/privy/privy-auth.mjs';
 
@@ -10,21 +11,29 @@ const json = (status, body) => new Response(JSON.stringify(body), { status, head
 export function fakePrivyApi({ wallet, quorums = {}, policies = {} }) {
   const state = { wallets: { [wallet.id]: structuredClone(wallet) }, quorums: structuredClone(quorums), policies: structuredClone(policies) };
   const calls = [];
+  const rpcs = [];
   const seen = new Map();
   const lose = new Set();
   let next = 0;
   const newId = (kind) => `${kind}${String((next += 1)).padStart(4, '0')}`;
 
-  const signedByOwner = (owner, { method, url, body, headers }) => {
+  const signedBy = (quorumId, { method, url, body, headers }) => {
     const signatures = String(headers['privy-authorization-signature'] ?? '').split(',').filter(Boolean);
     const payload = Buffer.from(signaturePayload({ method, url, body, headers }));
-    return state.quorums[owner]?.authorization_keys.some(({ public_key: key }) => signatures.some((s) =>
+    return state.quorums[quorumId]?.authorization_keys.some(({ public_key: key }) => signatures.some((s) =>
       verify('sha256', payload, createPublicKey({ key: Buffer.from(key, 'base64'), format: 'der', type: 'spki' }), Buffer.from(s, 'base64'))));
   };
 
   const handle = ({ method, url, path, body, headers }) => {
     const [, kind, id, sub] = path.match(/^\/v1\/(wallets|key_quorums|policies)(?:\/([^/]+))?(?:\/(.+))?$/) ?? [];
     const store = { wallets: state.wallets, key_quorums: state.quorums, policies: state.policies }[kind];
+    if (method === 'POST' && kind === 'wallets' && sub === 'rpc' && store[id]) {
+      const wallet = store[id];
+      const signer = wallet.owner_id && [wallet.owner_id, ...(wallet.additional_signers ?? []).map((s) => s.signer_id)].find((q) => signedBy(q, { method, url, body, headers }));
+      if (wallet.owner_id && !signer) return json(401, { error: 'Invalid authorization signature', code: 'unauthorized' });
+      rpcs.push({ body, signer: signer ?? null, headers });
+      return json(200, { method: body.method, data: { hash: `0x${'aa'.repeat(32)}`, caip2: body.caip2 } });
+    }
     if (!store || sub) return json(404, { error: 'not found' });
     if (method === 'GET') return store[id] ? json(200, store[id]) : json(404, { error: `${kind} not found`, code: 'not_found' });
     if (method === 'POST' && !id) {
@@ -40,7 +49,7 @@ export function fakePrivyApi({ wallet, quorums = {}, policies = {} }) {
     }
     if (method === 'PATCH' && kind === 'wallets' && store[id]) {
       const owner = store[id].owner_id;
-      if (owner && !signedByOwner(owner, { method, url, body, headers })) return json(401, { error: 'Invalid authorization signature', code: 'unauthorized' });
+      if (owner && !signedBy(owner, { method, url, body, headers })) return json(401, { error: 'Invalid authorization signature', code: 'unauthorized' });
       for (const field of ['owner_id', 'additional_signers', 'policy_ids']) if (field in body) store[id][field] = body[field];
       return json(200, store[id]);
     }
@@ -62,6 +71,8 @@ export function fakePrivyApi({ wallet, quorums = {}, policies = {} }) {
     fetch,
     state,
     calls,
+    /** Each rpc Privy took: its body, headers and the key quorum whose key signed it (null on an ownerless wallet). */
+    rpcs,
     writes: () => calls.filter((c) => c.method !== 'GET'),
     /** The next answer to `method path` is lost, after Privy has acted on it. */
     loseNext: (method, path) => lose.add(`${method} ${path}`),

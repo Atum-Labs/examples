@@ -8,7 +8,7 @@ import { fakePrivyApi } from '../../test/fake-privy.mjs';
 const { walletReport, readWallet, approve, adminConfig, main, setUpWallet } = testWalletAdmin();
 const ARBITRUM_USDC = TEST_SOURCE.token;
 import { chmodSync, mkdtempSync, readFileSync, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
-import { authorizationKey, createKeyFiles, publicKeyOf, readKeyFiles } from './privy-auth.mjs';
+import { authorizationKey, createKeyFiles, newAuthorizationKey, publicKeyOf, readKeyFiles } from './privy-auth.mjs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Interface } from 'ethers';
@@ -82,13 +82,19 @@ test('readWallet reads the code, ETH, USDC and the Permit2 allowance of the addr
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const TX_HASH = `0x${'aa'.repeat(32)}`;
 
-// A fake Privy: GET /v1/wallets/<id> answers the wallet's address, POST .../rpc a sent transaction.
+// The wallet admin's key, as readKeyFile reads it.
+const ADMIN = (() => {
+  const pair = newAuthorizationKey();
+  return { file: '/keys/admin.key', key: authorizationKey(pair.privateKey), publicKey: pair.publicKey };
+})();
+
+// A fake Privy: GET /v1/wallets/<id> answers the wallet, owned as setup leaves it, POST .../rpc a sent transaction.
 function fakePrivy({ address = WALLET } = {}) {
   const calls = [];
   const fetch = async (url, init = {}) => {
     calls.push({ url, init, body: init.body ? JSON.parse(init.body) : undefined });
     if (url.endsWith('/rpc')) return json(200, { method: 'eth_sendTransaction', data: { hash: TX_HASH, caip2: 'eip155:42161' } });
-    return json(200, { id: 'wallet-1', address, chain_type: 'ethereum' });
+    return json(200, { id: 'wallet-1', address, chain_type: 'ethereum', owner_id: 'quorum-admin' });
   };
   return { fetch, calls, sends: () => calls.filter((c) => c.url.endsWith('/rpc')) };
 }
@@ -99,7 +105,7 @@ test('approve sends one USDC approve(Permit2, amount) from the Privy wallet on A
   const privy = fakePrivy();
   const { rpc } = fakeRpc({ allowance: 0n });
 
-  const out = await approve({ rpc, privy: privyOpts(privy.fetch), payer: WALLET, amount: 1_000_000n });
+  const out = await approve({ rpc, privy: privyOpts(privy.fetch), payer: WALLET, admin: ADMIN, amount: 1_000_000n });
 
   assert.deepEqual(out, { sent: true, hash: TX_HASH });
   const [send] = privy.sends();
@@ -113,13 +119,36 @@ test('approve sends one USDC approve(Permit2, amount) from the Privy wallet on A
   assert.equal(send.init.headers.authorization, 'Basic secret');
   assert.equal(send.init.headers['privy-app-id'], 'app-1');
   assert.match(send.init.headers['privy-idempotency-key'], /^atum-demo-approve-[0-9a-f-]{36}$/);
+  assert.ok(send.init.headers['privy-authorization-signature']);
+});
+
+// Without an owner, the app secret alone could change the allowance: approve belongs to the wallet admin's key.
+test('approve refuses a Privy wallet with no owner, before reading or sending', async () => {
+  const { rpc, calls } = fakeRpc({ allowance: 0n });
+  const fetch = async () => json(200, { id: 'wallet-1', address: WALLET, owner_id: null });
+  await assert.rejects(approve({ rpc, privy: privyOpts(fetch), payer: WALLET, admin: ADMIN, amount: 1_000_000n }), /the Privy wallet has no owner, so the app secret alone could change its allowance: run wallet-admin setup first; nothing was sent/);
+  assert.equal(calls.length, 0);
+});
+
+// The agent's key is a signer too: Privy refuses its approve by the agent's policy (privy-policy.test.mjs).
+test('on a wallet setup made, approve is signed by the wallet\'s owner, and refused when signed with a key the wallet doesn\'t know', async () => {
+  const api = fakePrivyApi({ wallet: { ...PRIVY_WALLET, id: 'wallet-1' }, policies: { [OLD_POLICY.id]: OLD_POLICY } });
+  const keys = setupKeys();
+  await setUpWallet({ privy: privyOpts(api.fetch), payer: WALLET, keys });
+
+  assert.equal((await approve({ rpc: fakeRpc({ allowance: 0n }).rpc, privy: privyOpts(api.fetch), payer: WALLET, admin: keys.admin, amount: 1_000_000n })).sent, true);
+  assert.deepEqual(api.rpcs.map((c) => c.signer), [api.state.wallets['wallet-1'].owner_id]);
+
+  const err = await approve({ rpc: fakeRpc({ allowance: 0n }).rpc, privy: privyOpts(api.fetch), payer: WALLET, admin: { ...ADMIN, file: keys.admin.file }, amount: 1_000_000n }).catch((e) => e);
+  assert.match(err.message, /^Privy refused the approve's signature \(401 unauthorized: Invalid authorization signature\): the wallet's owner must be the wallet admin's key \(.*admin\.key\); check it with status$/);
+  assert.equal(api.rpcs.length, 1);
 });
 
 test('approve sends nothing when the allowance already covers the amount', async () => {
   const privy = fakePrivy();
   const { rpc } = fakeRpc({ allowance: 1_000_000n });
 
-  assert.deepEqual(await approve({ rpc, privy: privyOpts(privy.fetch), payer: WALLET, amount: 1_000_000n }), { sent: false, reason: 'the Permit2 allowance is already 1.0 USDC' });
+  assert.deepEqual(await approve({ rpc, privy: privyOpts(privy.fetch), payer: WALLET, admin: ADMIN, amount: 1_000_000n }), { sent: false, reason: 'the Permit2 allowance is already 1.0 USDC' });
   assert.equal(privy.sends().length, 0);
 });
 
@@ -129,7 +158,7 @@ test('approve refuses when the Privy wallet is not at PAYER_ADDRESS, before read
   const privy = fakePrivy({ address: other });
   const { rpc, calls } = fakeRpc({ allowance: 5_000_000n });
 
-  await assert.rejects(approve({ rpc, privy: privyOpts(privy.fetch), payer: WALLET, amount: 1_000_000n }), new RegExp(`PRIVY_WALLET_ID wallet-1 is ${other}, not PAYER_ADDRESS ${WALLET}`));
+  await assert.rejects(approve({ rpc, privy: privyOpts(privy.fetch), payer: WALLET, admin: ADMIN, amount: 1_000_000n }), new RegExp(`PRIVY_WALLET_ID wallet-1 is ${other}, not PAYER_ADDRESS ${WALLET}`));
   assert.equal(privy.sends().length, 0);
   assert.equal(calls.length, 0);
   assert.equal(privy.calls[0].url, 'https://api.privy.io/v1/wallets/wallet-1');
@@ -139,14 +168,14 @@ test('approve refuses when the Privy wallet is not at PAYER_ADDRESS, before read
 // the balance limit in walletReport is what bounds a leaked credential.
 test('approve takes up to 2 USDC', async () => {
   const privy = fakePrivy();
-  assert.equal((await approve({ rpc: fakeRpc({ allowance: 0n }).rpc, privy: privyOpts(privy.fetch), payer: WALLET, amount: 2_000_000n })).sent, true);
+  assert.equal((await approve({ rpc: fakeRpc({ allowance: 0n }).rpc, privy: privyOpts(privy.fetch), payer: WALLET, admin: ADMIN, amount: 2_000_000n })).sent, true);
 });
 
 test('approve refuses more than 2 USDC, before calling anything', async () => {
   const privy = fakePrivy();
   const { rpc, calls } = fakeRpc({ allowance: 0n });
 
-  await assert.rejects(approve({ rpc, privy: privyOpts(privy.fetch), payer: WALLET, amount: 2_000_001n }), /refusing to approve more than 2 USDC: the demo policy allows no more/);
+  await assert.rejects(approve({ rpc, privy: privyOpts(privy.fetch), payer: WALLET, admin: ADMIN, amount: 2_000_001n }), /refusing to approve more than 2 USDC: the wallet's policy allows no more/);
   assert.equal(privy.calls.length + calls.length, 0);
 });
 
@@ -164,7 +193,7 @@ test('approve retries a send that got no answer with the same idempotency key', 
     return privy.fetch(url, init);
   };
 
-  const out = await approve({ rpc: fakeRpc({ allowance: 0n }).rpc, privy: privyOpts(fetch), payer: WALLET, amount: 1_000_000n });
+  const out = await approve({ rpc: fakeRpc({ allowance: 0n }).rpc, privy: privyOpts(fetch), payer: WALLET, admin: ADMIN, amount: 1_000_000n });
 
   assert.deepEqual(out, { sent: true, hash: TX_HASH });
   const keys = privy.sends().map((c) => c.init.headers['privy-idempotency-key']);
@@ -183,7 +212,7 @@ test('approve says the first send may be out when only the retry is refused', as
     return json(409, { error: 'request in progress', code: 'conflict' });
   };
 
-  const err = await approve({ rpc: fakeRpc({ allowance: 0n }).rpc, privy: privyOpts(fetch), payer: WALLET, amount: 1_000_000n }).catch((e) => e);
+  const err = await approve({ rpc: fakeRpc({ allowance: 0n }).rpc, privy: privyOpts(fetch), payer: WALLET, admin: ADMIN, amount: 1_000_000n }).catch((e) => e);
 
   assert.match(err.message, /^Privy refused the retry \(409 conflict: request in progress\): the first send may be out, run status before sending again$/);
   assert.equal(sends, 2);
@@ -192,9 +221,9 @@ test('approve says the first send may be out when only the retry is refused', as
 test('approve says the demo policy refused it when Privy\'s refusal names a policy', async () => {
   const fetch = async (url, init) => (url.endsWith('/rpc') ? json(403, { error: 'Request denied by policy', code: 'policy_violation' }) : fakePrivy().fetch(url, init));
 
-  const err = await approve({ rpc: fakeRpc({ allowance: 0n }).rpc, privy: privyOpts(fetch), payer: WALLET, amount: 1_000_000n }).catch((e) => e);
+  const err = await approve({ rpc: fakeRpc({ allowance: 0n }).rpc, privy: privyOpts(fetch), payer: WALLET, admin: ADMIN, amount: 1_000_000n }).catch((e) => e);
 
-  assert.match(err.message, /^Privy's policy refused the approve \(403 policy_violation: Request denied by policy\): the demo policy allows only approve\(Permit2\) of at most 2 USDC; check it with status$/);
+  assert.match(err.message, /^Privy's policy refused the approve \(403 policy_violation: Request denied by policy\): the wallet's policy allows only approve\(Permit2\) of at most 2 USDC; check it with status$/);
 });
 
 // A seen answer is final: Privy caches errors under the key too, so a retry would only replay it.
@@ -202,7 +231,7 @@ test('approve reports a Privy error answer without retrying', async () => {
   const privy = fakePrivy();
   const fetch = async (url, init) => (url.endsWith('/rpc') ? (privy.calls.push({ url, init }), json(400, { error: 'insufficient funds for gas', code: 'invalid_data' })) : privy.fetch(url, init));
 
-  await assert.rejects(approve({ rpc: fakeRpc({ allowance: 0n }).rpc, privy: privyOpts(fetch), payer: WALLET, amount: 1_000_000n }), /Privy refused the approve \(400 invalid_data: insufficient funds for gas\): check the ETH balance with status/);
+  await assert.rejects(approve({ rpc: fakeRpc({ allowance: 0n }).rpc, privy: privyOpts(fetch), payer: WALLET, admin: ADMIN, amount: 1_000_000n }), /Privy refused the approve \(400 invalid_data: insufficient funds for gas\): check the ETH balance with status/);
   assert.equal(privy.sends().length, 1);
 });
 
@@ -280,7 +309,7 @@ test('approve reports a refused wallet read as such, and sends nothing', async (
   const sends = [];
   const fetch = async (url, init) => (url.endsWith('/rpc') ? (sends.push(url), json(200, {})) : json(401, { error: 'Invalid app ID or app secret.' }));
 
-  await assert.rejects(approve({ rpc: fakeRpc({ allowance: 0n }).rpc, privy: privyOpts(fetch), payer: WALLET, amount: 1_000_000n }), /Privy refused the wallet read \(401: Invalid app ID or app secret\.\)/);
+  await assert.rejects(approve({ rpc: fakeRpc({ allowance: 0n }).rpc, privy: privyOpts(fetch), payer: WALLET, admin: ADMIN, amount: 1_000_000n }), /Privy refused the wallet read \(401: Invalid app ID or app secret\.\)/);
   assert.equal(sends.length, 0);
 });
 
@@ -291,7 +320,7 @@ test('approve says the transaction may be out when both sends get no answer', as
     return privy.fetch(url, init);
   };
 
-  await assert.rejects(approve({ rpc: fakeRpc({ allowance: 0n }).rpc, privy: privyOpts(fetch), payer: WALLET, amount: 1_000_000n }), /no answer from Privy for the approve \(fetch failed: socket hang up\): it may be out, run status before sending again/);
+  await assert.rejects(approve({ rpc: fakeRpc({ allowance: 0n }).rpc, privy: privyOpts(fetch), payer: WALLET, admin: ADMIN, amount: 1_000_000n }), /no answer from Privy for the approve \(fetch failed: socket hang up\): it may be out, run status before sending again/);
 });
 
 // Never follow a redirect with the credential. Real fetch against local servers.
@@ -306,7 +335,7 @@ test('approve does not follow a redirect from the wallet read', async () => {
   await new Promise((resolve) => redirecting.listen(0, '127.0.0.1', resolve));
   try {
     const privy = { ...privyOpts(globalThis.fetch), apiUrl: `http://127.0.0.1:${redirecting.address().port}` };
-    await assert.rejects(approve({ rpc: fakeRpc({ allowance: 0n }).rpc, privy, payer: WALLET, amount: 1_000_000n }));
+    await assert.rejects(approve({ rpc: fakeRpc({ allowance: 0n }).rpc, privy, payer: WALLET, admin: ADMIN, amount: 1_000_000n }));
     assert.equal(elsewhereHits, 0);
   } finally {
     redirecting.close();
@@ -322,13 +351,13 @@ test('approve gives up on a hung send after its timeout, retries once with the s
   const keys = [];
   const fetch = (url, init) => (url.endsWith('/rpc') ? (keys.push(init.headers['privy-idempotency-key']), hangs(url, init)) : privy.fetch(url, init));
 
-  await assert.rejects(approve({ rpc: fakeRpc({ allowance: 0n }).rpc, privy: { ...privyOpts(fetch), timeoutMs: 50 }, payer: WALLET, amount: 1_000_000n }), /no answer from Privy for the approve .*it may be out, run status before sending again/);
+  await assert.rejects(approve({ rpc: fakeRpc({ allowance: 0n }).rpc, privy: { ...privyOpts(fetch), timeoutMs: 50 }, payer: WALLET, admin: ADMIN, amount: 1_000_000n }), /no answer from Privy for the approve .*it may be out, run status before sending again/);
   assert.equal(keys.length, 2);
   assert.equal(keys[0], keys[1]);
 });
 
 test('a hung wallet read times out', { timeout: 5000 }, async () => {
-  await assert.rejects(approve({ rpc: fakeRpc({ allowance: 0n }).rpc, privy: { ...privyOpts(hangs), timeoutMs: 50 }, payer: WALLET, amount: 1_000_000n }), /no answer from Privy for the wallet read within 0.05 s: re-run/);
+  await assert.rejects(approve({ rpc: fakeRpc({ allowance: 0n }).rpc, privy: { ...privyOpts(hangs), timeoutMs: 50 }, payer: WALLET, admin: ADMIN, amount: 1_000_000n }), /no answer from Privy for the wallet read within 0.05 s: re-run/);
 });
 
 test('Privy calls in wallet-admin time out after 30 s by default', () => {
@@ -383,14 +412,14 @@ test('statusRefunds without a gateway: a problem, naming the payments given that
 // status says to approve less when the allowance is above the cap: approve must be able to lower it.
 test('approve lowers an allowance that is above the cap', async () => {
   const privy = fakePrivy();
-  const out = await approve({ rpc: fakeRpc({ allowance: 3_000_000n }).rpc, privy: privyOpts(privy.fetch), payer: WALLET, amount: 1_000_000n });
+  const out = await approve({ rpc: fakeRpc({ allowance: 3_000_000n }).rpc, privy: privyOpts(privy.fetch), payer: WALLET, admin: ADMIN, amount: 1_000_000n });
   assert.equal(out.sent, true);
   assert.equal(privy.sends().length, 1);
 });
 
 test('approve leaves an allowance within the cap that already covers the amount', async () => {
   const privy = fakePrivy();
-  assert.equal((await approve({ rpc: fakeRpc({ allowance: 2_000_000n }).rpc, privy: privyOpts(privy.fetch), payer: WALLET, amount: 1_000_000n })).sent, false);
+  assert.equal((await approve({ rpc: fakeRpc({ allowance: 2_000_000n }).rpc, privy: privyOpts(privy.fetch), payer: WALLET, admin: ADMIN, amount: 1_000_000n })).sent, false);
   assert.equal(privy.sends().length, 0);
 });
 
@@ -403,7 +432,7 @@ for (const [name, answer] of [
   test(`approve on ${name} says the approve may be out`, async () => {
     const privy = fakePrivy();
     const fetch = async (url, init) => (url.endsWith('/rpc') ? answer() : privy.fetch(url, init));
-    await assert.rejects(approve({ rpc: fakeRpc({ allowance: 0n }).rpc, privy: privyOpts(fetch), payer: WALLET, amount: 1_000_000n }), /Privy did not confirm the approve \(\d+\): it may be out, run status before sending again/);
+    await assert.rejects(approve({ rpc: fakeRpc({ allowance: 0n }).rpc, privy: privyOpts(fetch), payer: WALLET, admin: ADMIN, amount: 1_000_000n }), /Privy did not confirm the approve \(\d+\): it may be out, run status before sending again/);
   });
 }
 
@@ -421,7 +450,7 @@ test('approve does not follow a redirect from the send', async () => {
   await new Promise((resolve) => privyServer.listen(0, '127.0.0.1', resolve));
   try {
     const privy = { ...privyOpts(globalThis.fetch), apiUrl: `http://127.0.0.1:${privyServer.address().port}` };
-    await assert.rejects(approve({ rpc: fakeRpc({ allowance: 0n }).rpc, privy, payer: WALLET, amount: 1_000_000n }));
+    await assert.rejects(approve({ rpc: fakeRpc({ allowance: 0n }).rpc, privy, payer: WALLET, admin: ADMIN, amount: 1_000_000n }));
     assert.equal(elsewhereHits, 0);
   } finally {
     privyServer.close();
@@ -436,7 +465,6 @@ const erc20 = new Interface(['function allowance(address owner, address spender)
 // the wallet's rpc. `rpcUp: false` makes every RPC call fail. The RPC answers a
 // receipt at once, so approve's receipt wait doesn't run.
 async function statusStub({ rpcUp = true, statuses = {}, usdc = 1_000_000n, allowance = 1_000_000n, privy = false } = {}) {
-  const privySends = [];
   const api = fakePrivyApi({ wallet: { ...PRIVY_WALLET, id: 'wallet-1' }, policies: { [OLD_POLICY.id]: OLD_POLICY } });
   const server = createServer(async (req, res) => {
     let raw = '';
@@ -449,10 +477,6 @@ async function statusStub({ rpcUp = true, statuses = {}, usdc = 1_000_000n, allo
     if (req.method === 'GET' && status) {
       const body = statuses[status[1]];
       return answer(body ? 200 : 404, body ?? { error: 'Payment not found' });
-    }
-    if (privy && req.method === 'POST' && req.url === '/privy/v1/wallets/wallet-1/rpc') {
-      privySends.push(JSON.parse(raw));
-      return answer(200, { method: 'eth_sendTransaction', data: { hash: TX_HASH, caip2: 'eip155:42161' } });
     }
     if (privy && req.url.startsWith('/privy/v1/')) {
       const got = await api.fetch(`http://${req.headers.host}${req.url}`, { method: req.method, headers: req.headers, ...(raw ? { body: raw } : {}) });
@@ -478,7 +502,7 @@ async function statusStub({ rpcUp = true, statuses = {}, usdc = 1_000_000n, allo
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const url = `http://127.0.0.1:${server.address().port}`;
-  return { url, privySends, api, close: () => server.close() };
+  return { url, privySends: api.rpcs, api, close: () => server.close() };
 }
 
 /** Runs wallet-admin's main with `env`, returning its exit code and what it printed. */
@@ -727,6 +751,19 @@ test('balance works for a stack that pins no settlement vault; setup does not', 
     assert.equal(stub.api.writes().length, 0);
   } finally {
     console.log = log;
+    stub.close();
+  }
+});
+
+test('approve through the shell is signed with the wallet admin\'s key from PRIVY_KEYS_DIR', async () => {
+  const stub = await statusStub({ privy: true, allowance: 0n });
+  try {
+    const { env } = await setUpThroughMain(stub);
+    // The stub's allowance stays 0, so the report after the approve still flags it: only the send is checked.
+    const { printed } = await runMain(['approve', '--amount', '1000000'], env);
+    assert.match(printed[0], /^approve sent: /);
+    assert.deepEqual(stub.api.rpcs.map((c) => c.signer), [stub.api.state.wallets['wallet-1'].owner_id]);
+  } finally {
     stub.close();
   }
 });

@@ -10,7 +10,7 @@
 //   wallet-admin setup                      gives the Privy wallet its owner, the wallet admin's key, and its one
 //                                           signer, the agent's key held to Permit2 deposits (privy-setup.mjs)
 //   wallet-admin approve --amount <units>   USDC approve(Permit2, amount) from the Privy wallet, at most 2 USDC
-//                                           (the demo policy refuses more too)
+//                                           (the wallet's policy refuses more too), signed with the wallet admin's key
 //
 // Config (env): PAYER_ADDRESS; optional <source.rpcSetting>, PAY_X402_RUNS; GATEWAY_URL for status (its
 // refund scan; without it status exits 1); PRIVY_APP_ID, PRIVY_WALLET_ID and PRIVY_APP_SECRET (or PRIVY_AUTHORIZATION) for status, setup and approve;
@@ -87,15 +87,20 @@ export function privyWalletAdmin(source) {
 
   /**
    * Sends approve(Permit2, amount) of the token from the Privy wallet at `payer`, through Privy's
-   * eth_sendTransaction (the wallet pays the gas). `privy`: { apiUrl, appId, walletId, authorization, fetch }.
+   * eth_sendTransaction (the wallet pays the gas), signed with the wallet admin's key `admin`
+   * ({ file, key }): the allowance it sets is all the agent can deposit. `privy`: { apiUrl, appId,
+   * walletId, authorization, fetch }.
    */
-  async function approve({ rpc, privy, payer, amount }) {
+  async function approve({ rpc, privy, payer, admin, amount }) {
     if (amount > maxApprove) {
-      throw new Error(`refusing to approve more than ${whole(maxApprove)} ${symbol}: the demo policy allows no more; a larger allowance needs the stack's maxApprove raised, which changes the policy too`);
+      throw new Error(`refusing to approve more than ${whole(maxApprove)} ${symbol}: the wallet's policy allows no more; a larger allowance needs the stack's maxApprove raised, which changes the policy too`);
     }
     const wallet = await privyWallet(privy);
     if (getAddress(wallet.address) !== getAddress(payer)) {
       throw new Error(`PRIVY_WALLET_ID ${privy.walletId} is ${wallet.address}, not PAYER_ADDRESS ${payer}: nothing was sent`);
+    }
+    if (!wallet.owner_id) {
+      throw new Error('the Privy wallet has no owner, so the app secret alone could change its allowance: run wallet-admin setup first; nothing was sent');
     }
     const { allowance } = await readWallet(rpc, payer);
     const check = approveNeeded(allowance, amount);
@@ -112,6 +117,7 @@ export function privyWalletAdmin(source) {
           params: { transaction: { to: token, data: erc20.encodeFunctionData('approve', [PERMIT2, amount]) } },
         },
         what: 'approve',
+        signWith: admin.key,
       });
     let res;
     let body;
@@ -136,7 +142,10 @@ export function privyWalletAdmin(source) {
       throw new Error(`Privy refused the retry (${said}): the first send may be out, run status before sending again`);
     }
     if (!res.ok && kind === 'policy') {
-      throw new Error(`Privy's policy refused the approve (${said}): the demo policy allows only approve(Permit2) of at most ${whole(maxApprove)} ${symbol}; check it with status`);
+      throw new Error(`Privy's policy refused the approve (${said}): the wallet's policy allows only approve(Permit2) of at most ${whole(maxApprove)} ${symbol}; check it with status`);
+    }
+    if (!res.ok && fromPrivy && (res.status === 401 || /signature/i.test(said))) {
+      throw new Error(`Privy refused the approve's signature (${said}): the wallet's owner must be the wallet admin's key (${admin.file}); check it with status`);
     }
     if (!res.ok && kind === 'refused') {
       throw new Error(`Privy refused the approve (${said}): check the ETH balance with status`);
@@ -190,7 +199,7 @@ export function privyWalletAdmin(source) {
 
     if (command === 'approve') {
       if (!/^[0-9]+$/.test(values.amount ?? '')) throw new Error(`approve needs --amount <${symbol} atomic units>, e.g. ${10n ** BigInt(decimals)} for 1 ${symbol}`);
-      const out = await approve({ rpc, privy: cfg.privy(), payer: cfg.payer, amount: BigInt(values.amount) });
+      const out = await approve({ rpc, privy: cfg.privy(), payer: cfg.payer, admin: cfg.keys().admin, amount: BigInt(values.amount) });
       if (!out.sent) {
         console.log(`nothing sent: ${out.reason}`);
       } else {
