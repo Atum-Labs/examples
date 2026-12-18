@@ -71,6 +71,12 @@ test('the agent\'s policy allows the deposit the Privy signer sends', async () =
   assert.equal(allows(agent(), 'eth_signTypedData_v4', sent), true);
 });
 
+test('the agent\'s policy allows a deposit of exactly the cap', async () => {
+  const sent = await sentTypedData(await preparedFor('you', {}, { payer: PAYER }));
+  sent.typed_data.message.permitted.amount = '101000';
+  assert.equal(allows(agent(), 'eth_signTypedData_v4', sent), true);
+});
+
 const tweaks = {
   'another spender': (td) => (td.message.spender = '0x000000000000000000000000000000000000dEaD'),
   'another token': (td) => (td.message.permitted.token = '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9'),
