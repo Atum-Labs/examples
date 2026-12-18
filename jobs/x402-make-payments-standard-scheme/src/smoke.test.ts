@@ -202,6 +202,14 @@ test("a failed payment is final: buying again needs a new request id", async () 
   assert.doesNotMatch(output, /Check it later/, output);
 });
 
+test("a failed payment that still carries a transfer authorization is not sent to the merchant", async () => {
+  const { exitCode, output } = await runClient({ STUB_FAULTS: "failed-authorized" });
+  assert.equal(exitCode, 3, output);
+  assert.match(output, /The payment failed, but a transfer authorization was issued .* it was not sent/, output);
+  assert.match(output, /Don't pay again: the wallet admin checks it/, output);
+  assert.doesNotMatch(output, /Sending the transfer authorization|signed a transfer authorization/, output);
+});
+
 test("a stub run never touches SOURCE_RPC_URL, even with a key set", async () => {
   let calls = 0;
   const rpc = createServer((_req, res) => {

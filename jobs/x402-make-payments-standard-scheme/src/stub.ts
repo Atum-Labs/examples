@@ -77,6 +77,7 @@ export const STUB_OFFER: AcceptEntry = {
  *   submit-fails           the submit answers 500, as after recording the payment
  *   submit-hangs           the submit never answers, so the client's submit timeout ends it
  *   submit-drops           the submit's connection closes without an answer
+ *   failed-authorized      the payment ends failed, yet its status carries a transfer authorization
  */
 export type StubFault =
   | "status-503-once"
@@ -94,7 +95,8 @@ export type StubFault =
   | "submit-refuses-payment"
   | "submit-fails"
   | "submit-hangs"
-  | "submit-drops";
+  | "submit-drops"
+  | "failed-authorized";
 
 export interface StubOptions {
   /** The merchant's offer. Default: STUB_OFFER. */
@@ -294,7 +296,7 @@ export async function startStub(options: StubOptions = {}): Promise<Stub> {
       if (options.endStatus) return send(200, { payment_id: id, status: options.endStatus, transactions: { deposit } });
       return send(200, {
         payment_id: id,
-        status: payment.paid ? "completed" : "pending",
+        status: faults.has("failed-authorized") ? "failed" : payment.paid ? "completed" : "pending",
         transactions: { deposit },
         fulfillment_authorization: await authorizationOf(payment),
       });
