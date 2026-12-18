@@ -77,17 +77,28 @@ function ruleKey({ id: _, ...rule }) {
   return JSON.stringify(canonical(rule));
 }
 
-/** What is wrong with `policy` (as GET /v1/policies/<id> answers it) against `expected` (demoWalletPolicy). */
+/**
+ * What is wrong with `policy` (as GET /v1/policies/<id> answers it) against `expected` (demoWalletPolicy).
+ * The rules are matched whole, never by name: a rule is only a name Privy stores, so a broad rule can
+ * carry a demo rule's name.
+ */
 export function policyProblems(policy, expected) {
   const fix = 'run wallet-admin policy';
   const problems = [];
-  const stored = new Map(policy.rules.map((r) => [r.name, r]));
-  for (const rule of expected.rules) {
-    const got = stored.get(rule.name);
-    if (!got) problems.push(`the Privy wallet's policy ${policy.id} has no rule "${rule.name}"; ${fix}`);
-    else if (ruleKey(got) !== ruleKey(rule)) problems.push(`the Privy wallet's policy ${policy.id} is not the demo wallet's: its rule "${rule.name}" differs; ${fix}`);
+  if (policy.chain_type !== expected.chain_type) problems.push(`the Privy wallet's policy ${policy.id} is for chain type "${policy.chain_type}", not "${expected.chain_type}"; ${fix}`);
+  const missing = [...expected.rules];
+  const extra = [];
+  for (const rule of policy.rules) {
+    const i = missing.findIndex((r) => ruleKey(r) === ruleKey(rule));
+    if (i >= 0) missing.splice(i, 1);
+    else extra.push(rule);
   }
-  const names = new Set(expected.rules.map((r) => r.name));
-  for (const rule of policy.rules) if (!names.has(rule.name)) problems.push(`the Privy wallet's policy ${policy.id} has a rule "${rule.name}" the demo wallet's does not; ${fix}`);
+  for (const rule of extra) {
+    const differs = missing.some((r) => r.name === rule.name);
+    problems.push(differs
+      ? `the Privy wallet's policy ${policy.id} is not the demo wallet's: its rule "${rule.name}" differs; ${fix}`
+      : `the Privy wallet's policy ${policy.id} has a rule "${rule.name}" the demo wallet's does not; ${fix}`);
+  }
+  for (const rule of missing) if (!extra.some((r) => r.name === rule.name)) problems.push(`the Privy wallet's policy ${policy.id} has no rule "${rule.name}"; ${fix}`);
   return problems;
 }

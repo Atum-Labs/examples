@@ -125,6 +125,16 @@ test('policyProblems: an extra rule is a problem', () => {
   assert.match(policyProblems(stored(extra), policy())[0], /has a rule "anything" the demo wallet's does not/);
 });
 
+test('policyProblems: a broad rule with a demo rule\'s name, placed before it, is a problem', () => {
+  const shadowed = policy();
+  shadowed.rules.unshift({ name: 'Permit2 deposit to the Atum escrow', method: '*', action: 'ALLOW', conditions: [] });
+  assert.deepEqual(policyProblems(stored(shadowed), policy()), ['the Privy wallet\'s policy tb54eps4z44ed0jepousxi4n has a rule "Permit2 deposit to the Atum escrow" the demo wallet\'s does not; run wallet-admin policy']);
+});
+
+test('policyProblems: a policy for another chain type is a problem', () => {
+  assert.deepEqual(policyProblems(stored({ ...policy(), chain_type: 'solana' }), policy()), ['the Privy wallet\'s policy tb54eps4z44ed0jepousxi4n is for chain type "solana", not "ethereum"; run wallet-admin policy']);
+});
+
 test('policyProblems: keys in another order and addresses in lower case are the same policy', () => {
   const reorder = (v) => (Array.isArray(v) ? v.map(reorder) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).reverse().map(([k, x]) => [k, reorder(x)])) : typeof v === 'string' && v.startsWith('0x') ? v.toLowerCase() : v);
   assert.deepEqual(policyProblems(reorder(stored()), policy()), []);
