@@ -174,7 +174,8 @@ export function privyWalletAdmin(source) {
     };
   }
 
-  async function main(argv = process.argv.slice(2), env = process.env) {
+  /** `receiptWait`: how often and how long approve waits for its receipt, 60 reads 2 s apart. */
+  async function main(argv = process.argv.slice(2), env = process.env, receiptWait = { reads: 60, everyMs: 2000 }) {
     const { positionals, values } = parseArgs({ args: argv, allowPositionals: true, options: { amount: { type: 'string' }, payment: { type: 'string', multiple: true, default: [] } } });
     const [command] = positionals;
     if (values.payment.length && command !== 'status') throw new Error('--payment goes with status only');
@@ -205,12 +206,14 @@ export function privyWalletAdmin(source) {
       } else {
         console.log(`approve sent: ${txLink(network, out.hash) ?? out.hash}`);
         let receipt;
-        for (let i = 0; i < 60 && !receipt; i += 1) {
+        for (let i = 0; i < receiptWait.reads && !receipt; i += 1) {
           receipt = await rpc('eth_getTransactionReceipt', [out.hash]);
-          if (!receipt) await sleep(2000);
+          if (!receipt) await sleep(receiptWait.everyMs);
         }
-        if (!receipt) console.log('not mined after 2 minutes: check it with status before sending again');
-        else console.log(`approve mined in block ${Number(receipt.blockNumber)}, status ${receipt.status === '0x1' ? 'success' : 'reverted'}`);
+        const waited = `${(receiptWait.reads * receiptWait.everyMs) / 1000} s`;
+        if (!receipt) problems.push(`the approve was not mined within ${waited}: check it with status before sending again`);
+        else if (receipt.status !== '0x1') problems.push(`the approve reverted in block ${Number(receipt.blockNumber)}: the allowance did not change; check the wallet with status before sending again`);
+        else console.log(`approve mined in block ${Number(receipt.blockNumber)}`);
       }
     } else if (command !== 'balance' && command !== 'status') {
       throw new Error('usage: wallet-admin keys | balance | status [--payment <id>...] | setup | approve --amount <units>');

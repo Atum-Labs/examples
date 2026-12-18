@@ -462,9 +462,9 @@ const erc20 = new Interface(['function allowance(address owner, address spender)
 
 // The shell of wallet-admin, through a local stub that plays the Arbitrum RPC and the gateway, and with
 // `privy: true` the Privy API under /privy: the wallet, key quorums and policies (fake-privy.mjs), and
-// the wallet's rpc. `rpcUp: false` makes every RPC call fail. The RPC answers a
-// receipt at once, so approve's receipt wait doesn't run.
-async function statusStub({ rpcUp = true, statuses = {}, usdc = 1_000_000n, allowance = 1_000_000n, privy = false } = {}) {
+// the wallet's rpc. `rpcUp: false` makes every RPC call fail. The RPC answers `receipt` for any
+// transaction, a mined success by default; null is one not mined yet.
+async function statusStub({ rpcUp = true, statuses = {}, usdc = 1_000_000n, allowance = 1_000_000n, privy = false, receipt = { blockNumber: '0x10', status: '0x1' } } = {}) {
   const api = fakePrivyApi({ wallet: { ...PRIVY_WALLET, id: 'wallet-1' }, policies: { [OLD_POLICY.id]: OLD_POLICY } });
   const server = createServer(async (req, res) => {
     let raw = '';
@@ -492,7 +492,7 @@ async function statusStub({ rpcUp = true, statuses = {}, usdc = 1_000_000n, allo
       const result =
         method === 'eth_getCode' ? '0x'
         : method === 'eth_getBalance' ? '0x1c6bf52634000'
-        : method === 'eth_getTransactionReceipt' ? { blockNumber: '0x10', status: '0x1' }
+        : method === 'eth_getTransactionReceipt' ? receipt
         : call === erc20.getFunction('allowance').selector ? word(allowance)
         : word(usdc);
       return answer(200, { jsonrpc: '2.0', id, result });
@@ -506,12 +506,12 @@ async function statusStub({ rpcUp = true, statuses = {}, usdc = 1_000_000n, allo
 }
 
 /** Runs wallet-admin's main with `env`, returning its exit code and what it printed. */
-async function runMain(argv, env) {
+async function runMain(argv, env, receiptWait) {
   const printed = [];
   const log = console.log;
   console.log = (line) => printed.push(String(line));
   try {
-    return { code: await main(argv, env), printed };
+    return { code: await main(argv, env, receiptWait), printed };
   } finally {
     console.log = log;
   }
@@ -767,6 +767,29 @@ test('approve through the shell is signed with the wallet admin\'s key from PRIV
     stub.close();
   }
 });
+
+// From 1 USDC to 2 USDC, so the wallet's report after the approve is healthy and only the receipt decides
+// the exit code.
+const approveReceipt = [
+  ['mined', { blockNumber: '0x10', status: '0x1' }, 0, /^approve mined in block 16$/],
+  ['reverted', { blockNumber: '0x10', status: '0x0' }, 1, /^problem: the approve reverted in block 16: the allowance did not change; check the wallet with status before sending again$/],
+  ['not mined', null, 1, /^problem: the approve was not mined within 0\.002 s: check it with status before sending again$/],
+];
+for (const [name, receipt, exit, line] of approveReceipt) {
+  test(`approve through the shell ${name} exits ${exit}`, async () => {
+    const stub = await statusStub({ privy: true, receipt });
+    try {
+      const { env } = await setUpThroughMain(stub);
+      const { code, printed } = await runMain(['approve', '--amount', '2000000'], env, { reads: 2, everyMs: 1 });
+      assert.match(printed[0], /^approve sent: /);
+      assert.ok(printed.some((p) => line.test(p)), printed.join('\n'));
+      assert.equal(code, exit, printed.join('\n'));
+      if (exit) assert.ok(!printed.includes('ok'), printed.join('\n'));
+    } finally {
+      stub.close();
+    }
+  });
+}
 
 // Failed Privy calls in setup name the call.
 const setupKeys = () => {
