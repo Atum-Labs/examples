@@ -45,11 +45,15 @@ export function newAuthorizationKey() {
   };
 }
 
-/** The payload Privy verifies for a request: `url` in full, with no trailing slash; `headers` as sent. */
+/**
+ * The payload Privy verifies for a request: `url` in full, with no trailing slash; `headers` as sent; no
+ * body, or an empty one, signed as "".
+ */
 export function signaturePayload({ method, url, body, headers }) {
   const signed = Object.fromEntries(SIGNED_HEADERS.filter((h) => headers[h] !== undefined).map((h) => [h, String(headers[h])]));
   if (!signed['privy-app-id']) throw new Error('a signed Privy request needs its privy-app-id header');
-  return canonicalJson({ version: 1, method, url: url.replace(/\/+$/, ''), body, headers: signed });
+  const empty = body === undefined || (body !== null && typeof body === 'object' && Object.keys(body).length === 0);
+  return canonicalJson({ version: 1, method, url: url.replace(/\/+$/, ''), body: empty ? '' : body, headers: signed });
 }
 
 /** The privy-authorization-signature for the request, signed with `key` (a KeyObject from authorizationKey). */

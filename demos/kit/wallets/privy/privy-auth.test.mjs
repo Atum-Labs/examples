@@ -31,6 +31,15 @@ test('the payload holds only the privy- headers Privy signs, the url without a t
   assert.equal(payload, '{"body":{"method":"eth_signTypedData_v4","params":{"a":2,"b":1}},"headers":{"privy-app-id":"app-1","privy-request-expiry":"1773679531000"},"method":"POST","url":"https://api.privy.io/v1/wallets/w1/rpc","version":1}');
 });
 
+// Privy's SDK (@privy-io/node) signs a request with no body, or an empty one, as "".
+test('no body, or an empty one, is signed as ""', () => {
+  const request = { method: 'DELETE', url: 'https://api.privy.io/v1/policies/p1', headers: { 'privy-app-id': 'app-1' } };
+  const expected = '{"body":"","headers":{"privy-app-id":"app-1"},"method":"DELETE","url":"https://api.privy.io/v1/policies/p1","version":1}';
+  assert.equal(signaturePayload(request), expected);
+  assert.equal(signaturePayload({ ...request, body: {} }), expected);
+  assert.match(signaturePayload({ ...request, body: { a: 1 } }), /"body":\{"a":1\}/);
+});
+
 test('a payload without privy-app-id is refused', () => {
   assert.throws(() => signaturePayload({ method: 'PATCH', url: 'https://api.privy.io/v1/wallets/w1', body: {}, headers: {} }), /needs its privy-app-id/);
 });

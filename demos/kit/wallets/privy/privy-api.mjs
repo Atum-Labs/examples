@@ -1,21 +1,28 @@
 // The one way the kit calls Privy's API: the app id and credential headers, never a redirect (it would
-// carry the credential elsewhere), a timeout, and one reading of what Privy answers.
+// carry the credential elsewhere), a timeout, an authorization signature when asked, and one reading of
+// what Privy answers.
+import { authorizationSignature } from './privy-auth.mjs';
 
 export const PRIVY_TIMEOUT_MS = 30_000;
 
 /**
  * Sends one request to Privy and returns { res, body } (body undefined when the answer isn't JSON).
- * `privy`: { apiUrl, appId, authorization, fetch?, timeoutMs? }. When no answer comes, throws an error
- * naming `what`, tagged `kind` 'timeout', 'redirect' or 'unreachable', with the fetch error as `cause`.
+ * `privy`: { apiUrl, appId, authorization, fetch?, timeoutMs? }. `signWith`: an authorization key (a
+ * KeyObject from authorizationKey) that signs the request as sent, for a wallet or policy with an owner
+ * or signer. When no answer comes, throws an error naming `what`, tagged `kind` 'timeout', 'redirect' or
+ * 'unreachable', with the fetch error as `cause`.
  */
-export async function privyFetch(privy, { method = 'GET', path, body, headers = {}, what, timeoutMs }) {
+export async function privyFetch(privy, { method = 'GET', path, body, headers = {}, what, timeoutMs, signWith }) {
   const { apiUrl, appId, authorization, fetch = globalThis.fetch } = privy;
   const ms = timeoutMs ?? privy.timeoutMs ?? PRIVY_TIMEOUT_MS;
+  const url = `${apiUrl}${path}`;
+  const sent = { authorization, 'privy-app-id': appId, ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...headers };
+  if (signWith) sent['privy-authorization-signature'] = authorizationSignature(signWith, { method, url, body, headers: sent });
   let res;
   try {
-    res = await fetch(`${apiUrl}${path}`, {
+    res = await fetch(url, {
       method,
-      headers: { authorization, 'privy-app-id': appId, ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...headers },
+      headers: sent,
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       redirect: 'error',
       signal: AbortSignal.timeout(ms),
