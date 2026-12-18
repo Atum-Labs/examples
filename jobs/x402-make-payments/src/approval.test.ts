@@ -47,10 +47,6 @@ const ERC20 = new Interface([
   "function balanceOf(address owner) view returns (uint256)",
 ]);
 
-function tsxBin(dir: string): string {
-  return path.join(dir, "node_modules", ".bin", "tsx");
-}
-
 function randomPrivateKey(): string {
   return `0x${randomBytes(32).toString("hex")}`;
 }
@@ -464,7 +460,7 @@ interface RunResult {
 
 function runClient(env: Record<string, string>): Promise<RunResult> {
   return new Promise((resolve, reject) => {
-    const client = spawn(tsxBin(CLIENT_DIR), ["src/client.ts"], {
+    const client = spawn(process.execPath, ["--import", "tsx", "src/client.ts"], {
       cwd: CLIENT_DIR,
       env: { ...process.env, DOTENV_CONFIG_PATH: NO_DOTENV, ...env },
     });

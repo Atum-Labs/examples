@@ -25,7 +25,7 @@ The payer also bounds what it will sign: by default it refuses a spend cap more 
 
 ## Prerequisites
 
-- Node.js 20+
+- [Node.js 22+](../README.md#nodejs) (see the shared guide for minimum patch versions).
 - npm
 
 ## Quickstart
