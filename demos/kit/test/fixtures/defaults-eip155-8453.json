@@ -1,0 +1,41 @@
+{
+    "chain_id": "eip155:8453",
+    "deposit_request_hash_versions": [
+        1
+    ],
+    "direct_deposit_request_hash_version": 1,
+    "escrow_contract": "0x815d450F443466d52D3c1fB7a57D74D463D1E6F0",
+    "fulfillment_proxy": "0xA8F40Ed7437BCB6bF264832369e8364b80B06c83",
+    "fulfillment_verifier": {
+        "account": "0x27050EE47befC43F4dF7807a7AA8073039e5fa89",
+        "endpoint": "http://127.0.0.1/verifier"
+    },
+    "quote_selector": "0xA8062A58adBF640D4eA994da355C124F5866720C",
+    "tokens": [
+        {
+            "address": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+            "decimals": 6,
+            "symbol": "USDC"
+        },
+        {
+            "address": "0xd899c2254c1f4b11fff038571d6cb02ab8860ec8",
+            "decimals": 6,
+            "symbol": "rUSD"
+        },
+        {
+            "address": "0xb2000000000000000000002feb517dfec7415344",
+            "decimals": 6,
+            "symbol": "OUSD"
+        },
+        {
+            "address": "0xbbe6aab0ed76e90aea0d1cd978ec231c8adcdf8b",
+            "decimals": 6,
+            "symbol": "GBPA"
+        },
+        {
+            "address": "0xfde4c96c8593536e31f229ea8f37b2ada2699bb2",
+            "decimals": 6,
+            "symbol": "USDT"
+        }
+    ]
+}

@@ -12,6 +12,8 @@
 // domain. An offer that fails here would be refused by the merchant AFTER the deposit was
 // taken, so refuse it now, while nothing has moved.
 
+import { isAddress } from "ethers";
+
 /** One offer in a merchant's 402 (`accepts[i]`), as x402 v2 writes it. */
 export interface AcceptEntry {
   scheme: string;
@@ -63,6 +65,8 @@ export function entryProblems(
 ): string[] {
   const problems: string[] = [];
   if (entry.scheme !== "exact") problems.push(`scheme is ${entry.scheme}, not exact`);
+  // A fixed message: the value is the merchant's, and ethers' own error would echo all of it.
+  if (typeof entry.payTo !== "string" || !isAddress(entry.payTo)) problems.push("payTo is not an EVM address");
   if (entry.network !== ctx.network) problems.push(`network is ${entry.network}, not ${ctx.network}`);
   if (String(entry.asset).toLowerCase() !== ctx.asset.toLowerCase()) {
     problems.push(`asset ${entry.asset} is not ${ctx.asset}`);

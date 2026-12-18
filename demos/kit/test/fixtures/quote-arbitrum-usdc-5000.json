@@ -1,0 +1,19 @@
+{
+  "answer": {
+    "status": 200,
+    "body": {
+      "status": "collecting",
+      "fulfillment_amount": "5000",
+      "decline_summary": [],
+      "quotes": [
+        {
+          "quote_id": "0xb539ff1c44f4c0df27a5855ce5e6913d777d598d4cf666d5490adccbe6649f50",
+          "fulfillment_quote": {
+            "source_amount": "5001",
+            "settler_address": "0x228ccfc565b0eb65157bb07da7aae11899079b9e"
+          }
+        }
+      ]
+    }
+  }
+}
