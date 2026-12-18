@@ -53,7 +53,7 @@ function privyError(status, body, agent) {
   if (/privy-request-expiry/.test(body.error)) return new Error('the quote window ran out before Privy signed; nothing was submitted, re-run and approve sooner');
   if (/signature/i.test(body.error)) return setupError(`Privy refused the agent's signature (${said}): the wallet's signer must be the agent's key (${agent.file}); the wallet admin checks it with status; ${NOTHING_OUT}`);
   if (/invalid wallet id/i.test(body.error)) return setupError(`Privy does not know the wallet: check PRIVY_WALLET_ID (${said}); ${NOTHING_OUT}`);
-  if (kind === 'policy') return setupError(`Privy's policy refused the deposit (${said}): the wallet admin checks the wallet's Privy policy; ${NOTHING_OUT}`);
+  if (kind === 'policy') return setupError(`Privy's policy refused the deposit (${said}): the wallet admin checks the agent's policy with status; ${NOTHING_OUT}`);
   if (kind === 'failing') return new Error(`Privy is failing (${said}): re-run; ${NOTHING_OUT}`);
   if (status === 401 || status === 403) {
     return setupError(`Privy refused the credential (${said}): fetch a fresh surrogate for the Privy credential into PRIVY_AUTHORIZATION; ${NOTHING_OUT}`);

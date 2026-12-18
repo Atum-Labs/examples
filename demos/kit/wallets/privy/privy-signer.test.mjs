@@ -379,12 +379,12 @@ test('a request Privy calls expired (a 401 with no code) is the quote window, no
 
 // Privy doesn't document how it answers a request its policy denies; any 4xx naming a policy is read
 // as one, so it isn't mistaken for a bad credential.
-test('a Privy answer naming a policy says the demo policy refused it, not the credential', async () => {
+test('a Privy answer naming a policy says the agent\'s policy refused it, not the credential', async () => {
   const { fetch } = fakeFetch(async () => json(403, { error: 'Request denied by policy', code: 'policy_violation' }));
 
   const err = await privySigner(opts(fetch)).sign(await signedMessage()).catch((e) => e);
 
-  assert.match(err.message, /^Privy's policy refused the deposit \(403 policy_violation: Request denied by policy\): the wallet admin checks the wallet's Privy policy; nothing was signed or submitted$/);
+  assert.match(err.message, /^Privy's policy refused the deposit \(403 policy_violation: Request denied by policy\): the wallet admin checks the agent's policy with status; nothing was signed or submitted$/);
 });
 
 test('an invalid wallet id names PRIVY_WALLET_ID', async () => {

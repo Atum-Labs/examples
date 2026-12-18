@@ -218,7 +218,7 @@ test('approve says the first send may be out when only the retry is refused', as
   assert.equal(sends, 2);
 });
 
-test('approve says the demo policy refused it when Privy\'s refusal names a policy', async () => {
+test('approve says the wallet\'s policy refused it when Privy\'s refusal names a policy', async () => {
   const fetch = async (url, init) => (url.endsWith('/rpc') ? json(403, { error: 'Request denied by policy', code: 'policy_violation' }) : fakePrivy().fetch(url, init));
 
   const err = await approve({ rpc: fakeRpc({ allowance: 0n }).rpc, privy: privyOpts(fetch), payer: WALLET, admin: ADMIN, amount: 1_000_000n }).catch((e) => e);
@@ -235,7 +235,7 @@ test('approve reports a Privy error answer without retrying', async () => {
   assert.equal(privy.sends().length, 1);
 });
 
-// A refund_available deposit stays in escrow until someone submits its refund signature, and the
+// A refund_available deposit stays in the settlement vault until someone submits its refund signature, and the
 // pay run has stopped watching by then: status names each one.
 test('refundsWaiting lists the payments whose status is refund_available, with their run dir and that status', async () => {
   const runs = [
@@ -596,7 +596,7 @@ const stubEnv = (stub, over = {}) => ({
   ...over,
 });
 
-// Nothing lifts the 2 USDC cap: the demo policy would refuse more anyway.
+// Nothing lifts the 2 USDC cap: the wallet's policy would refuse more anyway.
 test('approve --force is not an option, and sends nothing', async () => {
   const stub = await statusStub({ privy: true });
   try {
