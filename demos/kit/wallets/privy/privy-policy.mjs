@@ -1,9 +1,10 @@
-// The demo wallet's Privy policy: what Privy itself lets the wallet sign or send, on top of the
-// signer's own checks: only Permit2 deposits to the pinned settlement vault, and the approve of Permit2.
-// It guards against mistakes (a bug here, a wrong address, an oversized deposit), not against a
-// compromised agent: the wallet has no owner, so the app credential the agent's requests carry can also
-// detach the policy. What a compromised agent can spend is the wallet's balance, so fund it with only
-// what the demo needs. Giving the wallet an owner key closes this: examples#73.
+// The demo wallet's Privy policies: what Privy itself lets each key sign or send, on top of the
+// signer's own checks. The agent's key may sign only Permit2 deposits to the pinned settlement vault;
+// the wallet's own policy, which holds for the wallet admin's key, allows only the approve of Permit2.
+// The wallet admin's key owns the wallet and both policies (privy-setup.mjs), so neither the agent's
+// key nor the app secret the agent's requests carry can change them. What the agent can spend is then
+// the Permit2 allowance the wallet admin approves; the policy pins where deposits go (the settlement
+// vault), not which merchant a payment is for.
 import { DEPOSIT_TYPED_DATA_TYPES, DEPOSIT_PRIMARY_TYPE, PERMIT2 } from '../../atum/deposit-check.mjs';
 const APPROVE_ABI = [
   {
@@ -65,11 +66,6 @@ export function approvePolicy({ network, token, maxApprove }) {
   });
 }
 
-/** Both rules in one policy, what `wallet-admin policy` puts on the wallet until the owner-key setup replaces it. */
-export function demoWalletPolicy(params) {
-  return { ...depositPolicy(params), name: 'Atum demo wallet: Permit2 deposits and the approve', rules: [...depositPolicy(params).rules, ...approvePolicy(params).rules] };
-}
-
 // A rule as Privy stores it, minus its id, with object keys sorted and hex strings in lower case: Privy
 // echoes the rules as sent, but whether it keeps key order or address case is not documented. Array
 // order stays, since the order of a type's fields is part of what Privy matches.
@@ -83,14 +79,14 @@ function ruleKey({ id: _, ...rule }) {
 }
 
 /**
- * What is wrong with `policy` (as GET /v1/policies/<id> answers it) against `expected` (demoWalletPolicy).
- * The rules are matched whole, never by name: a rule is only a name Privy stores, so a broad rule can
- * carry a demo rule's name.
+ * What is wrong with `policy` (as GET /v1/policies/<id> answers it) against `expected` (depositPolicy or
+ * approvePolicy), each problem starting with `label`. The rules are matched whole, never by name: a
+ * rule is only a name Privy stores, so a broad rule can carry a demo rule's name.
  */
-export function policyProblems(policy, expected) {
-  const fix = 'run wallet-admin policy';
+export function policyProblems(policy, expected, label) {
+  const fix = 'run wallet-admin setup';
   const problems = [];
-  if (policy.chain_type !== expected.chain_type) problems.push(`the Privy wallet's policy ${policy.id} is for chain type "${policy.chain_type}", not "${expected.chain_type}"; ${fix}`);
+  if (policy.chain_type !== expected.chain_type) problems.push(`${label} ${policy.id} is for chain type "${policy.chain_type}", not "${expected.chain_type}"; ${fix}`);
   const missing = [...expected.rules];
   const extra = [];
   for (const rule of policy.rules) {
@@ -101,9 +97,9 @@ export function policyProblems(policy, expected) {
   for (const rule of extra) {
     const differs = missing.some((r) => r.name === rule.name);
     problems.push(differs
-      ? `the Privy wallet's policy ${policy.id} is not the demo wallet's: its rule "${rule.name}" differs; ${fix}`
-      : `the Privy wallet's policy ${policy.id} has a rule "${rule.name}" the demo wallet's does not; ${fix}`);
+      ? `${label} ${policy.id} is not the demo's: its rule "${rule.name}" differs; ${fix}`
+      : `${label} ${policy.id} has a rule "${rule.name}" the demo's does not; ${fix}`);
   }
-  for (const rule of missing) if (!extra.some((r) => r.name === rule.name)) problems.push(`the Privy wallet's policy ${policy.id} has no rule "${rule.name}"; ${fix}`);
+  for (const rule of missing) if (!extra.some((r) => r.name === rule.name)) problems.push(`${label} ${policy.id} has no rule "${rule.name}"; ${fix}`);
   return problems;
 }

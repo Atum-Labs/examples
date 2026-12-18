@@ -1,13 +1,14 @@
 // Tests for wallet-admin: the demo wallet's state, checks, and the one-time Permit2 approve.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { refundsWaiting, refundFile, statusRefunds, privyWalletProblems, PRIVY_TIMEOUT_MS, PERMIT2 } from './privy-wallet-admin.mjs';
+import { refundsWaiting, refundFile, statusRefunds, PRIVY_TIMEOUT_MS, PERMIT2 } from './privy-wallet-admin.mjs';
 import { testWalletAdmin, TEST_SOURCE } from '../../test/test-support.mjs';
+import { fakePrivyApi } from '../../test/fake-privy.mjs';
 
-const { walletReport, readWallet, approve, adminConfig, main, policy: DEMO_POLICY, setUpPolicy } = testWalletAdmin();
+const { walletReport, readWallet, approve, adminConfig, main, setUpWallet } = testWalletAdmin();
 const ARBITRUM_USDC = TEST_SOURCE.token;
-import { mkdtempSync, readFileSync, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
-import { authorizationKey, publicKeyOf } from './privy-auth.mjs';
+import { chmodSync, mkdtempSync, readFileSync, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { authorizationKey, createKeyFiles, publicKeyOf, readKeyFiles } from './privy-auth.mjs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Interface } from 'ethers';
@@ -261,26 +262,9 @@ test('adminConfig needs only PAYER_ADDRESS for balance, and the Privy settings o
   assert.throws(() => adminConfig({}), /PAYER_ADDRESS is not set/);
 });
 
-// As created and read live on 2026-11-20, then given the demo policy (wallet-admin policy).
+// As created and read live on 2026-11-20, then given the earlier demo policy: ownerless, no signers.
 const PRIVY_WALLET = { id: 'k1xub75teave2ignq0ze84hx', address: WALLET, chain_type: 'ethereum', owner_id: null, additional_signers: [], policy_ids: ['tb54eps4z44ed0jepousxi4n'] };
-
-test('privyWalletProblems: the wallet as set up has none', () => {
-  assert.deepEqual(privyWalletProblems(PRIVY_WALLET, WALLET), []);
-});
-
-for (const [name, over, problem] of [
-  ['another address', { address: '0x1111111111111111111111111111111111111111' }, /is 0x1111111111111111111111111111111111111111, not PAYER_ADDRESS/],
-  ['an owner', { owner_id: 'owner-1' }, /has an owner \(owner-1\)/],
-  ['an additional signer', { additional_signers: [{ signer_id: 's1' }] }, /has additional signers/],
-  ['no policy', { policy_ids: [] }, /has no policy: run wallet-admin policy/],
-  ['two policies', { policy_ids: ['p1', 'p2'] }, /has 2 policies \(p1, p2\), the demo wallet has one/],
-]) {
-  test(`privyWalletProblems: ${name}`, () => {
-    const problems = privyWalletProblems({ ...PRIVY_WALLET, ...over }, WALLET);
-    assert.equal(problems.length, 1, problems.join('; '));
-    assert.match(problems[0], problem);
-  });
-}
+const OLD_POLICY = { id: PRIVY_WALLET.policy_ids[0], owner_id: null, version: '1.0', name: 'Atum demo wallet: Permit2 deposits and the approve', chain_type: 'ethereum', rules: [] };
 
 // The file status saves the refund_available status in (it carries the refund signature), and the
 // line that names it: in the run dir when the payment ran here, in the runs dir otherwise.
@@ -447,15 +431,13 @@ test('approve does not follow a redirect from the send', async () => {
 
 const erc20 = new Interface(['function allowance(address owner, address spender) view returns (uint256)']);
 
-// The demo policy as Privy answers it once created: the body as sent, plus ids and a timestamp.
-const storedPolicy = (body = DEMO_POLICY) => ({ ...body, id: PRIVY_WALLET.policy_ids[0], owner_id: null, created_at: 1741833088894, rules: body.rules.map((r, i) => ({ id: `rule${i}`, ...r })) });
-
 // The shell of wallet-admin, through a local stub that plays the Arbitrum RPC and the gateway, and with
-// `privy: true` the Privy API under /privy. `rpcUp: false` makes every RPC call fail. The RPC answers a
+// `privy: true` the Privy API under /privy: the wallet, key quorums and policies (fake-privy.mjs), and
+// the wallet's rpc. `rpcUp: false` makes every RPC call fail. The RPC answers a
 // receipt at once, so approve's receipt wait doesn't run.
-async function statusStub({ rpcUp = true, statuses = {}, usdc = 1_000_000n, allowance = 1_000_000n, privy = false, policy = storedPolicy() } = {}) {
+async function statusStub({ rpcUp = true, statuses = {}, usdc = 1_000_000n, allowance = 1_000_000n, privy = false } = {}) {
   const privySends = [];
-  const privyWrites = [];
+  const api = fakePrivyApi({ wallet: { ...PRIVY_WALLET, id: 'wallet-1' }, policies: { [OLD_POLICY.id]: OLD_POLICY } });
   const server = createServer(async (req, res) => {
     let raw = '';
     for await (const chunk of req) raw += chunk;
@@ -468,19 +450,13 @@ async function statusStub({ rpcUp = true, statuses = {}, usdc = 1_000_000n, allo
       const body = statuses[status[1]];
       return answer(body ? 200 : 404, body ?? { error: 'Payment not found' });
     }
-    if (privy && req.method === 'GET' && req.url === '/privy/v1/wallets/wallet-1') return answer(200, { ...PRIVY_WALLET, id: 'wallet-1' });
-    if (privy && req.method === 'GET' && req.url === `/privy/v1/policies/${PRIVY_WALLET.policy_ids[0]}`) return answer(200, policy);
-    if (privy && req.method === 'POST' && req.url === '/privy/v1/policies') {
-      privyWrites.push({ method: 'POST', body: JSON.parse(raw) });
-      return answer(200, { ...storedPolicy(JSON.parse(raw)), id: 'newpolicy0000000000000000' });
-    }
-    if (privy && req.method === 'PATCH' && req.url === '/privy/v1/wallets/wallet-1') {
-      privyWrites.push({ method: 'PATCH', body: JSON.parse(raw) });
-      return answer(200, { ...PRIVY_WALLET, ...JSON.parse(raw) });
-    }
     if (privy && req.method === 'POST' && req.url === '/privy/v1/wallets/wallet-1/rpc') {
       privySends.push(JSON.parse(raw));
       return answer(200, { method: 'eth_sendTransaction', data: { hash: TX_HASH, caip2: 'eip155:42161' } });
+    }
+    if (privy && req.url.startsWith('/privy/v1/')) {
+      const got = await api.fetch(`http://${req.headers.host}${req.url}`, { method: req.method, headers: req.headers, ...(raw ? { body: raw } : {}) });
+      return answer(got.status, await got.json());
     }
     if (req.method === 'POST' && req.url === '/rpc') {
       if (!rpcUp) {
@@ -502,7 +478,7 @@ async function statusStub({ rpcUp = true, statuses = {}, usdc = 1_000_000n, allo
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const url = `http://127.0.0.1:${server.address().port}`;
-  return { url, privySends, privyWrites, close: () => server.close() };
+  return { url, privySends, api, close: () => server.close() };
 }
 
 /** Runs wallet-admin's main with `env`, returning its exit code and what it printed. */
@@ -592,6 +568,7 @@ const stubEnv = (stub, over = {}) => ({
   PRIVY_AUTHORIZATION: 'Basic secret',
   PRIVY_API_URL: `${stub.url}/privy`,
   PAY_X402_RUNS: mkdtempSync(path.join(tmpdir(), 'wallet-admin-')),
+  PRIVY_KEYS_DIR: path.join(mkdtempSync(path.join(tmpdir(), 'wallet-admin-keys-')), 'privy'),
   ...over,
 });
 
@@ -662,130 +639,122 @@ test('status without GATEWAY_URL exits 1 although the wallet is healthy', async 
   }
 });
 
-test('status checks the Privy wallet carries the demo policy, and is ok when it does', async () => {
+// setup and status, through the shell, against the fake Privy: keys, then setup, then status.
+async function setUpThroughMain(stub, over = {}) {
+  const env = stubEnv(stub, { GATEWAY_URL: stub.url, ...over });
+  await runMain(['keys'], env);
+  return { env, ...(await runMain(['setup'], env)) };
+}
+
+test('setup sets the wallet up, and status then finds it set up and ok', async () => {
   const stub = await statusStub({ privy: true });
   try {
-    const { code, printed } = await runMain(['status'], stubEnv(stub, { GATEWAY_URL: stub.url }));
-    assert.ok(printed.includes(`Privy wallet wallet-1: at PAYER_ADDRESS, no owner, no other signers, the demo policy ${PRIVY_WALLET.policy_ids[0]}`), printed.join('\n'));
-    assert.equal(printed.at(-1), 'ok');
+    const { env, code, printed } = await setUpThroughMain(stub);
+    assert.equal(code, 0);
+    assert.match(printed[0], /^the Privy wallet is set up: owned by the wallet admin's key \(key quorum quorum\d+\), the agent's key \(key quorum quorum\d+\) its one signer, held to the deposit-only policy policy\d+, the approve-only policy policy\d+ on the wallet$/);
+
+    const status = await runMain(['status'], env);
+    assert.ok(status.printed.some((line) => /^Privy wallet wallet-1: at PAYER_ADDRESS, owned by the wallet admin's key/.test(line)), status.printed.join('\n'));
+    assert.equal(status.printed.at(-1), 'ok');
+    assert.equal(status.code, 0);
+  } finally {
+    stub.close();
+  }
+});
+
+test('setup on a wallet already set up says so and changes nothing', async () => {
+  const stub = await statusStub({ privy: true });
+  try {
+    const { env } = await setUpThroughMain(stub);
+    const writes = stub.api.writes().length;
+    const { code, printed } = await runMain(['setup'], env);
+    assert.match(printed[0], /^the Privy wallet was already set up, nothing changed: owned by the wallet admin's key/);
+    assert.equal(stub.api.writes().length, writes);
     assert.equal(code, 0);
   } finally {
     stub.close();
   }
 });
 
-test('status exits 1 when the Privy wallet\'s policy is not the demo policy', async () => {
-  const loose = structuredClone(DEMO_POLICY);
-  loose.rules[0].conditions = loose.rules[0].conditions.filter((c) => c.field !== 'spender');
-  const stub = await statusStub({ privy: true, policy: storedPolicy(loose) });
+test('status exits 1 for the ownerless wallet the earlier demo set up', async () => {
+  const stub = await statusStub({ privy: true });
   try {
-    const { code, printed } = await runMain(['status'], stubEnv(stub, { GATEWAY_URL: stub.url }));
-    assert.ok(printed.some((line) => /problem: the Privy wallet's policy .* its rule "Permit2 deposit to the Atum escrow" differs/.test(line)), printed.join('\n'));
+    const env = stubEnv(stub, { GATEWAY_URL: stub.url });
+    await runMain(['keys'], env);
+    const { code, printed } = await runMain(['status'], env);
+    assert.ok(printed.includes('problem: the Privy wallet has no owner, so the app secret alone can change it: run wallet-admin setup'), printed.join('\n'));
     assert.equal(code, 1);
   } finally {
     stub.close();
   }
 });
 
-// A fake Privy for the policy set-up: the wallet, its policies, creating one and attaching it.
-function policyPrivy({ wallet = { ...PRIVY_WALLET, policy_ids: [] }, policies = {}, refuseCreate = false } = {}) {
-  const calls = [];
-  const fetch = async (url, init = {}) => {
-    const method = init.method ?? 'GET';
-    const body = init.body ? JSON.parse(init.body) : undefined;
-    calls.push({ method, url, headers: init.headers, body });
-    const path = new URL(url).pathname;
-    if (method === 'GET' && path === '/v1/wallets/wallet-1') return json(200, wallet);
-    if (method === 'GET' && path.startsWith('/v1/policies/')) return policies[path.split('/').pop()] ? json(200, policies[path.split('/').pop()]) : json(404, { error: 'Policy not found' });
-    if (method === 'POST' && path === '/v1/policies') return refuseCreate ? json(400, { error: 'Invalid policy', code: 'invalid_data' }) : json(200, { ...storedPolicy(body), id: 'newpolicy0000000000000000' });
-    if (method === 'PATCH' && path === '/v1/wallets/wallet-1') return json(200, { ...wallet, ...body });
-    return json(404, { error: 'not found' });
-  };
-  return { fetch, calls, writes: () => calls.filter((c) => c.method !== 'GET') };
-}
-
-test('setUpPolicy creates the demo policy and attaches it to a wallet without one', async () => {
-  const privy = policyPrivy();
-
-  const out = await setUpPolicy({ privy: privyOpts(privy.fetch), payer: WALLET });
-
-  assert.deepEqual(out, { changed: true, policyId: 'newpolicy0000000000000000' });
-  const [create, attach] = privy.writes();
-  assert.equal(create.method, 'POST');
-  assert.deepEqual(create.body, DEMO_POLICY);
-  assert.match(create.headers['privy-idempotency-key'], /^atum-demo-policy-/);
-  assert.equal(attach.method, 'PATCH');
-  assert.deepEqual(attach.body, { policy_ids: ['newpolicy0000000000000000'] });
-  assert.equal(privy.writes().length, 2);
+test('status without the key files says to make them', async () => {
+  const stub = await statusStub({ privy: true });
+  try {
+    const env = stubEnv(stub, { GATEWAY_URL: stub.url });
+    const { code, printed } = await runMain(['status'], env);
+    assert.ok(printed.includes(`problem: the Privy wallet was not checked: there is no ${path.join(env.PRIVY_KEYS_DIR, 'admin.key')}: run wallet-admin keys first`), printed.join('\n'));
+    assert.equal(code, 1);
+  } finally {
+    stub.close();
+  }
 });
 
-test('setUpPolicy changes nothing when the wallet already carries the demo policy', async () => {
-  const privy = policyPrivy({ wallet: PRIVY_WALLET, policies: { [PRIVY_WALLET.policy_ids[0]]: storedPolicy() } });
-
-  assert.deepEqual(await setUpPolicy({ privy: privyOpts(privy.fetch), payer: WALLET }), { changed: false, policyId: PRIVY_WALLET.policy_ids[0] });
-  assert.equal(privy.writes().length, 0);
+test('setup refuses a key file others can read, and changes nothing', async () => {
+  const stub = await statusStub({ privy: true });
+  try {
+    const env = stubEnv(stub);
+    await runMain(['keys'], env);
+    chmodSync(path.join(env.PRIVY_KEYS_DIR, 'admin.key'), 0o644);
+    await assert.rejects(runMain(['setup'], env), /admin\.key can be read by others: chmod 600 /);
+    assert.equal(stub.api.writes().length, 0);
+  } finally {
+    stub.close();
+  }
 });
 
-test('setUpPolicy replaces a policy that is not the demo one', async () => {
-  const loose = structuredClone(DEMO_POLICY);
-  loose.rules.pop();
-  const privy = policyPrivy({ wallet: PRIVY_WALLET, policies: { [PRIVY_WALLET.policy_ids[0]]: storedPolicy(loose) } });
-
-  assert.deepEqual(await setUpPolicy({ privy: privyOpts(privy.fetch), payer: WALLET }), { changed: true, policyId: 'newpolicy0000000000000000' });
-  assert.deepEqual(privy.writes().map((c) => c.method), ['POST', 'PATCH']);
+test('balance works for a stack that pins no settlement vault; setup does not', async () => {
+  const unpinned = testWalletAdmin({ depositPins: undefined });
+  const stub = await statusStub({ privy: true });
+  const log = console.log;
+  console.log = () => {};
+  try {
+    assert.equal(await unpinned.main(['balance'], stubEnv(stub)), 0);
+    const env = stubEnv(stub);
+    await unpinned.main(['keys'], env);
+    await assert.rejects(unpinned.main(['setup'], env), /the stack pins no settlement vault, reserver and releaser for eip155:42161/);
+    assert.equal(stub.api.writes().length, 0);
+  } finally {
+    console.log = log;
+    stub.close();
+  }
 });
 
-test('setUpPolicy refuses a wallet that is not at PAYER_ADDRESS, before changing anything', async () => {
-  const privy = policyPrivy({ wallet: { ...PRIVY_WALLET, address: '0x1111111111111111111111111111111111111111', policy_ids: [] } });
+// Failed Privy calls in setup name the call.
+const setupKeys = () => {
+  const env = { PRIVY_KEYS_DIR: path.join(mkdtempSync(path.join(tmpdir(), 'wallet-admin-keys-')), 'privy') };
+  createKeyFiles(env.PRIVY_KEYS_DIR);
+  return readKeyFiles(env.PRIVY_KEYS_DIR);
+};
+const ownerlessApi = () => fakePrivyApi({ wallet: { ...PRIVY_WALLET, id: 'wallet-1' }, policies: { [OLD_POLICY.id]: OLD_POLICY } });
 
-  await assert.rejects(setUpPolicy({ privy: privyOpts(privy.fetch), payer: WALLET }), /is 0x1111111111111111111111111111111111111111, not PAYER_ADDRESS .*: nothing was changed/);
-  assert.equal(privy.writes().length, 0);
-});
-
-test('a hung policy create says which Privy call got no answer', { timeout: 5000 }, async () => {
-  const privy = policyPrivy({});
-  const fetch = (url, init) => (init?.method === 'POST' ? hangs(url, init) : privy.fetch(url, init));
-
-  await assert.rejects(setUpPolicy({ privy: { ...privyOpts(fetch), timeoutMs: 50 }, payer: WALLET }), /no answer from Privy for the policy create within 0\.05 s: re-run/);
+test('a hung create in setup says which Privy call got no answer', { timeout: 5000 }, async () => {
+  const api = ownerlessApi();
+  const fetch = (url, init) => (init?.method === 'POST' ? hangs(url, init) : api.fetch(url, init));
+  await assert.rejects(setUpWallet({ privy: { ...privyOpts(fetch), timeoutMs: 50 }, payer: WALLET, keys: setupKeys() }), /no answer from Privy for the create of the key quorum "Atum demo wallet admin" within 0\.05 s: re-run/);
 });
 
 test('a refused wallet read keeps Privy\'s error code', async () => {
   const fetch = async () => json(404, { error: 'Invalid wallet id', code: 'invalid_data' });
-
-  await assert.rejects(setUpPolicy({ privy: privyOpts(fetch), payer: WALLET }), /Privy refused the wallet read \(404 invalid_data: Invalid wallet id\)/);
+  await assert.rejects(setUpWallet({ privy: privyOpts(fetch), payer: WALLET, keys: setupKeys() }), /Privy refused the wallet read \(404 invalid_data: Invalid wallet id\)/);
 });
 
-test('setUpPolicy attaches nothing when Privy refuses the policy', async () => {
-  const privy = policyPrivy({ refuseCreate: true });
-
-  await assert.rejects(setUpPolicy({ privy: privyOpts(privy.fetch), payer: WALLET }), /Privy refused the policy create \(400 invalid_data: Invalid policy\)/);
-  assert.deepEqual(privy.writes().map((c) => c.method), ['POST']);
-});
-
-test('policy says so and changes nothing when the wallet already carries the demo policy', async () => {
-  const stub = await statusStub({ privy: true });
-  try {
-    const { code, printed } = await runMain(['policy'], stubEnv(stub));
-    assert.deepEqual(printed, [`the Privy wallet already carries the demo policy ${PRIVY_WALLET.policy_ids[0]}: nothing changed`]);
-    assert.equal(stub.privyWrites.length, 0);
-    assert.equal(code, 0);
-  } finally {
-    stub.close();
-  }
-});
-
-test('policy creates and attaches the demo policy in place of another one', async () => {
-  const loose = structuredClone(DEMO_POLICY);
-  loose.rules.pop();
-  const stub = await statusStub({ privy: true, policy: storedPolicy(loose) });
-  try {
-    const { code, printed } = await runMain(['policy'], stubEnv(stub));
-    assert.deepEqual(printed, ['the Privy wallet now carries the demo policy newpolicy0000000000000000; run status to check it']);
-    assert.deepEqual(stub.privyWrites.map((w) => w.method), ['POST', 'PATCH']);
-    assert.equal(code, 0);
-  } finally {
-    stub.close();
-  }
+test('setup leaves the wallet as it was when Privy refuses a create', async () => {
+  const api = ownerlessApi();
+  const fetch = (url, init) => (init?.method === 'POST' && url.endsWith('/v1/policies') ? json(400, { error: 'Invalid policy', code: 'invalid_data' }) : api.fetch(url, init));
+  await assert.rejects(setUpWallet({ privy: privyOpts(fetch), payer: WALLET, keys: setupKeys() }), /Privy refused the create of the agent's policy \(400 invalid_data: Invalid policy\)/);
+  assert.deepEqual(api.state.wallets['wallet-1'], { ...PRIVY_WALLET, id: 'wallet-1' });
 });
 
 // keys: the wallet admin's and the agent's authorization keys, made once.

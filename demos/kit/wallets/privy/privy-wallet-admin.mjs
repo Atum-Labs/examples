@@ -5,15 +5,15 @@
 //   wallet-admin keys                       makes the wallet admin's and the agent's authorization keys
 //                                           (admin.key, agent.key); never replaces one (no Privy call)
 //   wallet-admin balance                    USDC, allowance, ETH, payments covered (no Privy call)
-//   wallet-admin status [--payment <id>...] balance, plus the Privy wallet as set up (demo policy) and refunds waiting:
-//                                           the runs here plus each payment given (runs made in the agent)
-//   wallet-admin policy                     gives the Privy wallet the demo policy: Permit2 deposits to the Atum
-//                                           escrow and the approve below, nothing else (privy-policy.mjs)
+//   wallet-admin status [--payment <id>...] balance, plus the Privy wallet as set up and refunds waiting: the
+//                                           runs here plus each payment given (runs made in the agent)
+//   wallet-admin setup                      gives the Privy wallet its owner, the wallet admin's key, and its one
+//                                           signer, the agent's key held to Permit2 deposits (privy-setup.mjs)
 //   wallet-admin approve --amount <units>   USDC approve(Permit2, amount) from the Privy wallet, at most 2 USDC
 //                                           (the demo policy refuses more too)
 //
 // Config (env): PAYER_ADDRESS; optional <source.rpcSetting>, PAY_X402_RUNS; GATEWAY_URL for status (its
-// refund scan; without it status exits 1); PRIVY_APP_ID, PRIVY_WALLET_ID and PRIVY_APP_SECRET (or PRIVY_AUTHORIZATION) for status, policy and approve;
+// refund scan; without it status exits 1); PRIVY_APP_ID, PRIVY_WALLET_ID and PRIVY_APP_SECRET (or PRIVY_AUTHORIZATION) for status, setup and approve;
 // PRIVY_KEYS_DIR for where the keys are (default ~/.atum-demo/privy), keys needing nothing else. Exits 1 when something
 // needs fixing. Demo code: `balance` is the read the skill can run, the rest is for a laptop.
 import { randomUUID } from 'node:crypto';
@@ -25,8 +25,9 @@ import { PaymentGatewayClient } from '@atumlabs/payment-gateway-client';
 import { getAddress } from 'ethers';
 import { privyEnv } from './privy-signer.mjs';
 import { PRIVY_TIMEOUT_MS, privyAnswer, privyFetch } from './privy-api.mjs';
-import { createKeyFiles, keysDir } from './privy-auth.mjs';
-import { demoWalletPolicy, policyProblems } from './privy-policy.mjs';
+import { createKeyFiles, keysDir, readKeyFiles } from './privy-auth.mjs';
+import { approvePolicy, depositPolicy } from './privy-policy.mjs';
+import { readSetup, setUp, setupProblems } from './privy-setup.mjs';
 import { PERMIT2 } from '../../atum/deposit-check.mjs';
 import { erc20, runRecords, statusRefunds, walletState } from '../wallet-state.mjs';
 import { txLink } from '../../text.mjs';
@@ -58,22 +59,10 @@ async function privyCall(privy, request) {
 }
 
 const privyWallet = (privy) => privyCall(privy, { path: `/v1/wallets/${privy.walletId}`, what: 'wallet read' });
-const privyPolicy = (privy, policyId) => privyCall(privy, { path: `/v1/policies/${policyId}`, what: 'policy read' });
 
-/**
- * What is wrong with the Privy wallet as Privy reports it: the demo needs it at PAYER_ADDRESS with
- * no owner and no other signers, and with one policy (status then checks it is the demo policy).
- */
-export function privyWalletProblems(wallet, payer) {
-  const problems = [];
-  if (getAddress(wallet.address) !== getAddress(payer)) problems.push(`the Privy wallet is ${wallet.address}, not PAYER_ADDRESS ${payer}`);
-  if (wallet.owner_id) problems.push(`the Privy wallet has an owner (${wallet.owner_id}): signing would need its authorization signature`);
-  if (wallet.additional_signers?.length) problems.push('the Privy wallet has additional signers');
-  const policies = wallet.policy_ids ?? [];
-  if (!policies.length) problems.push('the Privy wallet has no policy: run wallet-admin policy');
-  if (policies.length > 1) problems.push(`the Privy wallet has ${policies.length} policies (${policies.join(', ')}), the demo wallet has one`);
-  return problems;
-}
+/** The setup in a line, for a wallet setupProblems finds none on. */
+const setupLine = ({ wallet, signers, policies }) =>
+  `owned by the wallet admin's key (key quorum ${wallet.owner_id}), the agent's key (key quorum ${signers[0].id}) its one signer, held to the deposit-only policy ${signers[0].policies[0].id}, the approve-only policy ${policies[0].id} on the wallet`;
 
 // ---------------------------------------------------------------------------------------------
 // The commands for one source chain.
@@ -82,8 +71,8 @@ export function privyWalletProblems(wallet, payer) {
  * wallet-admin for the Privy wallet that pays from `source`:
  *   network, token, symbol, decimals   the source chain (CAIP-2) and the token the wallet deposits
  *   chainName, rpcSetting, defaultRpc  how to name the chain, the setting that names its RPC, and the default RPC
- *   depositPins                        { escrow, reserver, releaser }, as the purchase config's (the policy allows only these)
- *   maxDeposit                         the most one payment deposits (the Privy policy caps a deposit at it)
+ *   depositPins                        { escrow, reserver, releaser }, as the purchase config's (the agent's policy allows only these)
+ *   maxDeposit                         the most one payment deposits (the agent's policy caps a deposit at it)
  *   typicalDeposit, paymentsNeeded     what one demo payment takes, and how many the wallet must cover
  *   maxBalance, maxGas, maxApprove     the most the wallet may hold of the token and of gas, and allow Permit2
  *   defaultRunsDir                     where the runs are when PAY_X402_RUNS is not set
@@ -91,9 +80,10 @@ export function privyWalletProblems(wallet, payer) {
 export function privyWalletAdmin(source) {
   const { network, token, symbol, decimals, chainName, depositPins, maxDeposit, maxApprove, rpcSetting, defaultRpc, defaultRunsDir } = source;
   const { whole, walletReport, readWallet, jsonRpc, approveNeeded } = walletState(source);
-  // The policy the wallet carries on Privy's side: Permit2 deposits of at most one payment, and the
-  // approve of Permit2 up to the cap.
-  const policy = demoWalletPolicy({ network, token, pins: depositPins, maxDeposit, maxApprove });
+  // The policies on Privy's side: the agent's, Permit2 deposits of at most one payment; the wallet's, the
+  // approve of Permit2 up to the cap. Built only by the commands that check or set them, so a stack
+  // without pins still has balance.
+  const policies = () => ({ deposit: depositPolicy({ network, token, pins: depositPins, maxDeposit }), approve: approvePolicy({ network, token, maxApprove }) });
 
   /**
    * Sends approve(Permit2, amount) of the token from the Privy wallet at `payer`, through Privy's
@@ -157,23 +147,9 @@ export function privyWalletAdmin(source) {
     return { sent: true, hash };
   }
 
-  /**
-   * Gives the Privy wallet at `payer` the demo policy: nothing when it already carries it, otherwise
-   * creates it and attaches it in place of whatever policy the wallet has (Privy takes one per wallet).
-   * A policy replaced stays in Privy, unattached.
-   */
-  async function setUpPolicy({ privy, payer }) {
-    const wallet = await privyWallet(privy);
-    if (getAddress(wallet.address) !== getAddress(payer)) {
-      throw new Error(`PRIVY_WALLET_ID ${privy.walletId} is ${wallet.address}, not PAYER_ADDRESS ${payer}: nothing was changed`);
-    }
-    const [current] = wallet.policy_ids ?? [];
-    if (current && wallet.policy_ids.length === 1 && !policyProblems(await privyPolicy(privy, current), policy).length) {
-      return { changed: false, policyId: current };
-    }
-    const created = await privyCall(privy, { method: 'POST', path: '/v1/policies', body: policy, what: 'policy create', headers: { 'privy-idempotency-key': `atum-demo-policy-${randomUUID()}` } });
-    await privyCall(privy, { method: 'PATCH', path: `/v1/wallets/${privy.walletId}`, body: { policy_ids: [created.id] }, what: `attach of policy ${created.id}` });
-    return { changed: true, policyId: created.id };
+  /** Sets the Privy wallet at `payer` up with `keys` (readKeyFiles'), as privy-setup.mjs describes. */
+  function setUpWallet({ privy, payer, keys }) {
+    return setUp({ call: (request) => privyCall(privy, request), walletId: privy.walletId, payer, ...keys, ...policies() });
   }
 
   /** What the commands need from the env. `privy()` is read only by the commands that call Privy. */
@@ -185,6 +161,7 @@ export function privyWalletAdmin(source) {
       gateway: env.GATEWAY_URL,
       runsDir: env.PAY_X402_RUNS ?? defaultRunsDir,
       privy: () => privyEnv(env),
+      keys: () => readKeyFiles(keysDir(env)),
     };
   }
 
@@ -205,9 +182,9 @@ export function privyWalletAdmin(source) {
     const rpc = (method, params) => jsonRpc(cfg.rpcUrl, method, params);
     const problems = [];
 
-    if (command === 'policy') {
-      const out = await setUpPolicy({ privy: cfg.privy(), payer: cfg.payer });
-      console.log(out.changed ? `the Privy wallet now carries the demo policy ${out.policyId}; run status to check it` : `the Privy wallet already carries the demo policy ${out.policyId}: nothing changed`);
+    if (command === 'setup') {
+      const out = await setUpWallet({ privy: cfg.privy(), payer: cfg.payer, keys: cfg.keys() });
+      console.log(out.changed ? `the Privy wallet is set up: ${setupLine(out.setup)}` : `the Privy wallet was already set up, nothing changed: ${setupLine(out.setup)}`);
       return 0;
     }
 
@@ -227,7 +204,7 @@ export function privyWalletAdmin(source) {
         else console.log(`approve mined in block ${Number(receipt.blockNumber)}, status ${receipt.status === '0x1' ? 'success' : 'reverted'}`);
       }
     } else if (command !== 'balance' && command !== 'status') {
-      throw new Error('usage: wallet-admin keys | balance | status [--payment <id>...] | policy | approve --amount <units>');
+      throw new Error('usage: wallet-admin keys | balance | status [--payment <id>...] | setup | approve --amount <units>');
     }
 
     // status checks the refunds first: the wallet admin's lookup of a payment made in the agent needs only
@@ -267,10 +244,9 @@ export function privyWalletAdmin(source) {
     if (command === 'status') {
       try {
         const privy = cfg.privy();
-        const wallet = await privyWallet(privy);
-        const walletProblems = privyWalletProblems(wallet, cfg.payer);
-        if (!walletProblems.length) walletProblems.push(...policyProblems(await privyPolicy(privy, wallet.policy_ids[0]), policy));
-        if (!walletProblems.length) console.log(`Privy wallet ${privy.walletId}: at PAYER_ADDRESS, no owner, no other signers, the demo policy ${wallet.policy_ids[0]}`);
+        const setup = await readSetup((request) => privyCall(privy, request), privy.walletId);
+        const walletProblems = setupProblems(setup, { payer: cfg.payer, ...cfg.keys(), ...policies() });
+        if (!walletProblems.length) console.log(`Privy wallet ${privy.walletId}: at PAYER_ADDRESS, ${setupLine(setup)}`);
         problems.push(...walletProblems);
       } catch (err) {
         problems.push(`the Privy wallet was not checked: ${err.message}`);
@@ -282,5 +258,5 @@ export function privyWalletAdmin(source) {
     return problems.length ? 1 : 0;
   }
 
-  return { source, policy, walletReport, readWallet, approve, setUpPolicy, adminConfig, jsonRpc, main };
+  return { source, policies, walletReport, readWallet, approve, setUpWallet, adminConfig, jsonRpc, main };
 }

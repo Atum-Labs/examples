@@ -3,7 +3,7 @@
 // ECDSA P-256 over SHA-256, DER-encoded and base64. Keys are Privy's formats: the private key as
 // "wallet-auth:" and base64 PKCS8 DER, the public key as base64 SPKI DER.
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
@@ -69,6 +69,33 @@ export function createKeyFiles(dir) {
     writeFileSync(file, `${pair.privateKey}\n`, { flag: 'wx', mode: 0o600 });
     return [role, { file, publicKey: pair.publicKey }];
   }));
+}
+
+/**
+ * The key in `file`, as createKeyFiles writes it: { file, key, publicKey }. Refuses a file others can
+ * read, as ssh does.
+ */
+export function readKeyFile(file) {
+  let text;
+  try {
+    text = readFileSync(file, 'utf8');
+  } catch (err) {
+    if (err.code === 'ENOENT') throw new Error(`there is no ${file}: run wallet-admin keys first`);
+    throw err;
+  }
+  if (statSync(file).mode & 0o077) throw new Error(`${file} can be read by others: chmod 600 ${file}`);
+  let key;
+  try {
+    key = authorizationKey(text);
+  } catch (err) {
+    throw new Error(`${file}: ${err.message}`);
+  }
+  return { file, key, publicKey: publicKeyOf(key) };
+}
+
+/** The wallet admin's and the agent's keys in `dir`: { admin, agent }, each as readKeyFile reads it. */
+export function readKeyFiles(dir) {
+  return Object.fromEntries(Object.entries(KEY_FILES).map(([role, name]) => [role, readKeyFile(path.join(dir, name))]));
 }
 
 /**

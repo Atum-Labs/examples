@@ -1,7 +1,7 @@
-// Tests for the demo wallet's Privy policy.
+// Tests for the demo wallet's Privy policies.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { approvePolicy, demoWalletPolicy, depositPolicy, policyProblems } from './privy-policy.mjs';
+import { approvePolicy, depositPolicy, policyProblems } from './privy-policy.mjs';
 import { privySigner } from './privy-signer.mjs';
 import { DEPOSIT_TYPED_DATA_TYPES } from '../../atum/deposit-check.mjs';
 import { preparedFor, PRODUCTION_DEPOSIT_PINS } from '../../test/test-support.mjs';
@@ -11,7 +11,6 @@ const ARBITRUM_USDC = '0xaf88d065e77c8cC2239327C5EDb3A432268e5831';
 const PERMIT2 = '0x000000000022D473030F116dDEE9F6B43aC78BA3';
 const PAYER = '0x4D1B67108f3055E5c878212B937ADE895f299A63';
 const params = { network: 'eip155:42161', token: ARBITRUM_USDC, pins: PRODUCTION_DEPOSIT_PINS, maxDeposit: 101_000n, maxApprove: 2_000_000n };
-const policy = () => demoWalletPolicy(params);
 const agent = () => depositPolicy(params);
 const wallet = () => approvePolicy(params);
 const depositRule = () => agent().rules[0];
@@ -129,36 +128,38 @@ test('the wallet\'s policy needs no pins, and the agent\'s refuses to be built w
   assert.throws(() => depositPolicy({ ...params, pins: undefined }), /pins no settlement vault/);
 });
 
+const LABEL = 'the agent\'s policy';
+
 // What Privy answers for the policy it stored: the body as sent, plus ids and a timestamp.
-const stored = (body = policy()) => ({ ...body, id: 'tb54eps4z44ed0jepousxi4n', owner_id: null, created_at: 1741833088894, rules: body.rules.map((r, i) => ({ id: `rule${i}`, ...r })) });
+const stored = (body = agent()) => ({ ...body, id: 'tb54eps4z44ed0jepousxi4n', owner_id: null, created_at: 1741833088894, rules: body.rules.map((r, i) => ({ id: `rule${i}`, ...r })) });
 
 test('policyProblems: the policy as created has none', () => {
-  assert.deepEqual(policyProblems(stored(), policy()), []);
+  assert.deepEqual(policyProblems(stored(), agent(), LABEL), []);
 });
 
 test('policyProblems: a policy whose rules differ is a problem', () => {
-  const loose = policy();
+  const loose = agent();
   loose.rules[0].conditions = loose.rules[0].conditions.filter((c) => c.field !== 'spender');
-  assert.deepEqual(policyProblems(stored(loose), policy()), ['the Privy wallet\'s policy tb54eps4z44ed0jepousxi4n is not the demo wallet\'s: its rule "Permit2 deposit to the Atum escrow" differs; run wallet-admin policy']);
+  assert.deepEqual(policyProblems(stored(loose), agent(), LABEL), ['the agent\'s policy tb54eps4z44ed0jepousxi4n is not the demo\'s: its rule "Permit2 deposit to the Atum escrow" differs; run wallet-admin setup']);
 });
 
 test('policyProblems: an extra rule is a problem', () => {
-  const extra = policy();
+  const extra = agent();
   extra.rules.push({ name: 'anything', method: '*', conditions: [], action: 'ALLOW' });
-  assert.match(policyProblems(stored(extra), policy())[0], /has a rule "anything" the demo wallet's does not/);
+  assert.match(policyProblems(stored(extra), agent(), LABEL)[0], /has a rule "anything" the demo's does not/);
 });
 
 test('policyProblems: a broad rule with a demo rule\'s name, placed before it, is a problem', () => {
-  const shadowed = policy();
+  const shadowed = agent();
   shadowed.rules.unshift({ name: 'Permit2 deposit to the Atum escrow', method: '*', action: 'ALLOW', conditions: [] });
-  assert.deepEqual(policyProblems(stored(shadowed), policy()), ['the Privy wallet\'s policy tb54eps4z44ed0jepousxi4n has a rule "Permit2 deposit to the Atum escrow" the demo wallet\'s does not; run wallet-admin policy']);
+  assert.deepEqual(policyProblems(stored(shadowed), agent(), LABEL), ['the agent\'s policy tb54eps4z44ed0jepousxi4n has a rule "Permit2 deposit to the Atum escrow" the demo\'s does not; run wallet-admin setup']);
 });
 
 test('policyProblems: a policy for another chain type is a problem', () => {
-  assert.deepEqual(policyProblems(stored({ ...policy(), chain_type: 'solana' }), policy()), ['the Privy wallet\'s policy tb54eps4z44ed0jepousxi4n is for chain type "solana", not "ethereum"; run wallet-admin policy']);
+  assert.deepEqual(policyProblems(stored({ ...agent(), chain_type: 'solana' }), agent(), LABEL), ['the agent\'s policy tb54eps4z44ed0jepousxi4n is for chain type "solana", not "ethereum"; run wallet-admin setup']);
 });
 
 test('policyProblems: keys in another order and addresses in lower case are the same policy', () => {
   const reorder = (v) => (Array.isArray(v) ? v.map(reorder) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).reverse().map(([k, x]) => [k, reorder(x)])) : typeof v === 'string' && v.startsWith('0x') ? v.toLowerCase() : v);
-  assert.deepEqual(policyProblems(reorder(stored()), policy()), []);
+  assert.deepEqual(policyProblems(reorder(stored()), agent(), LABEL), []);
 });
