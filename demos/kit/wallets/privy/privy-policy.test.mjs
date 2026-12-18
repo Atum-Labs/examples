@@ -101,7 +101,8 @@ const approveRequest = (amount, over = {}) => ({
   ...over,
 });
 
-test('the wallet\'s policy allows the approve of Permit2 up to 2 USDC, and nothing past it', () => {
+test('the wallet\'s policy allows the approve of Permit2 from 0, a revoke, up to 2 USDC, and nothing past it', () => {
+  assert.equal(allows(wallet(), 'eth_sendTransaction', approveRequest(0n)), true);
   assert.equal(allows(wallet(), 'eth_sendTransaction', approveRequest(2_000_000n)), true);
   assert.equal(allows(wallet(), 'eth_sendTransaction', approveRequest(2_000_001n)), false);
 });

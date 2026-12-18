@@ -52,7 +52,7 @@ The agent carries its key and the app credential. Together they can sign only wh
 
 What this limits, and what it doesn't:
 
-- **The allowance is the agent's budget.** The agent can deposit at most the Permit2 allowance the wallet admin approves, in total across payments. Approve only what the demo needs.
+- **The allowance is the agent's budget.** The agent can deposit at most the Permit2 allowance the wallet admin approves, in total across payments. Approve only what the demo needs. `approve --amount` sets the allowance to that amount, so `approve --amount 0` revokes it, for example if the agent's key may have leaked.
 - **The policy pins where a deposit goes, not which payment it's for.** The signer checks each deposit against its payment before it signs, but a compromised agent holding its key could sign a deposit to the settlement vault for another payment, within the allowance.
 
 The setup is Privy's. Another wallet adapter brings its own way to hold the agent to deposits, such as a person approving each one (`quoteWindowSeconds`).

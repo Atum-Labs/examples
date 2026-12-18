@@ -144,7 +144,7 @@ test('on a wallet setup made, approve is signed by the wallet\'s owner, and refu
   assert.equal(api.rpcs.length, 1);
 });
 
-test('approve sends nothing when the allowance already covers the amount', async () => {
+test('approve sends nothing when the allowance is already the amount', async () => {
   const privy = fakePrivy();
   const { rpc } = fakeRpc({ allowance: 1_000_000n });
 
@@ -417,9 +417,23 @@ test('approve lowers an allowance that is above the cap', async () => {
   assert.equal(privy.sends().length, 1);
 });
 
-test('approve leaves an allowance within the cap that already covers the amount', async () => {
+// --amount is the allowance to set, not a minimum: lower, higher and 0 (a revoke) are all sent as given.
+const approvedAmount = (send) => new Interface(['function approve(address,uint256)']).decodeFunctionData('approve', send.body.params.transaction.data)[1];
+for (const [name, allowance, amount] of [
+  ['lowers an allowance within the cap to the amount', 2_000_000n, 1_000_000n],
+  ['revokes the allowance with --amount 0', 1_000_000n, 0n],
+  ['raises an allowance to the amount', 1_000_000n, 2_000_000n],
+]) {
+  test(`approve ${name}`, async () => {
+    const privy = fakePrivy();
+    assert.equal((await approve({ rpc: fakeRpc({ allowance }).rpc, privy: privyOpts(privy.fetch), payer: WALLET, admin: ADMIN, amount })).sent, true);
+    assert.deepEqual(privy.sends().map(approvedAmount), [amount]);
+  });
+}
+
+test('approve sends nothing when the allowance is already 0 and --amount is 0', async () => {
   const privy = fakePrivy();
-  assert.equal((await approve({ rpc: fakeRpc({ allowance: 2_000_000n }).rpc, privy: privyOpts(privy.fetch), payer: WALLET, admin: ADMIN, amount: 1_000_000n })).sent, false);
+  assert.deepEqual(await approve({ rpc: fakeRpc({ allowance: 0n }).rpc, privy: privyOpts(privy.fetch), payer: WALLET, admin: ADMIN, amount: 0n }), { sent: false, reason: 'the Permit2 allowance is already 0.0 USDC' });
   assert.equal(privy.sends().length, 0);
 });
 
@@ -790,6 +804,19 @@ for (const [name, receipt, exit, line] of approveReceipt) {
     }
   });
 }
+
+test('approve --amount 0 through the shell revokes the allowance, signed with the wallet admin\'s key', async () => {
+  const stub = await statusStub({ privy: true });
+  try {
+    const { env } = await setUpThroughMain(stub);
+    const { printed } = await runMain(['approve', '--amount', '0'], env, { reads: 2, everyMs: 1 });
+    assert.match(printed[0], /^approve sent: /);
+    assert.deepEqual(stub.api.rpcs.map(approvedAmount), [0n]);
+    assert.deepEqual(stub.api.rpcs.map((c) => c.signer), [stub.api.state.wallets['wallet-1'].owner_id]);
+  } finally {
+    stub.close();
+  }
+});
 
 // Failed Privy calls in setup name the call.
 const setupKeys = () => {

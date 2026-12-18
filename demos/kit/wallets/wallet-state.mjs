@@ -136,11 +136,11 @@ export function walletState(source) {
   }
 
   /**
-   * Whether approve(Permit2, amount) has nothing to do: the allowance already covers it, unless it sits
-   * above the cap (then approve lowers it). An allowance equal to the amount is never resent.
+   * Whether approve(Permit2, amount) has nothing to do: `amount` is the allowance to set, so any other
+   * allowance, higher or lower, is changed to it, and 0 revokes it.
    */
   function approveNeeded(allowance, amount) {
-    if (allowance === amount || (amount <= allowance && allowance <= maxApprove)) {
+    if (allowance === amount) {
       return { needed: false, reason: `the Permit2 allowance is already ${formatUnits(allowance, decimals)} ${symbol}` };
     }
     return { needed: true };

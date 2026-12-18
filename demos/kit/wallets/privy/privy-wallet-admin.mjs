@@ -9,7 +9,7 @@
 //                                           runs here plus each payment given (runs made in the agent)
 //   wallet-admin setup                      gives the Privy wallet its owner, the wallet admin's key, and its one
 //                                           signer, the agent's key held to Permit2 deposits (privy-setup.mjs)
-//   wallet-admin approve --amount <units>   USDC approve(Permit2, amount) from the Privy wallet, at most 2 USDC
+//   wallet-admin approve --amount <units>   sets the Permit2 allowance to amount (0 revokes it), at most 2 USDC
 //                                           (the wallet's policy refuses more too), signed with the wallet admin's key
 //
 // Config (env): PAYER_ADDRESS; optional <source.rpcSetting>, PAY_X402_RUNS; GATEWAY_URL for status (its
