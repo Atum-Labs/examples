@@ -5,7 +5,7 @@ import { refundsWaiting, refundFile, statusRefunds, PRIVY_TIMEOUT_MS, PERMIT2 } 
 import { testWalletAdmin, TEST_SOURCE } from '../../test/test-support.mjs';
 import { fakePrivyApi } from '../../test/fake-privy.mjs';
 
-const { walletReport, readWallet, approve, adminConfig, main, setUpWallet } = testWalletAdmin();
+const { walletReport, readWallet, approve, adminConfig, main, setUpWallet, jsonRpc } = testWalletAdmin();
 const ARBITRUM_USDC = TEST_SOURCE.token;
 import { chmodSync, mkdtempSync, readFileSync, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { authorizationKey, createKeyFiles, newAuthorizationKey, publicKeyOf, readKeyFiles } from './privy-auth.mjs';
@@ -591,11 +591,32 @@ test('status --payment saves a waiting refund when the Arbitrum RPC is down', as
     });
     assert.ok(existsSync(path.join(runsDir, 'refund-available-0xcc.json')));
     assert.equal(code, 1);
-    assert.ok(printed.some((line) => /problem: the wallet on Arbitrum was not read: /.test(line)), printed.join('\n'));
+    assert.ok(printed.some((line) => /problem: the wallet on Arbitrum was not read: the Arbitrum RPC at 127\.0\.0\.1:\d+ answered \w+ with HTTP 503: /.test(line)), printed.join('\n'));
   } finally {
     stub.close();
   }
 });
+
+// An RPC that answers with an error page names the chain, the host and the HTTP status, never the URL's
+// path, where a provider's API key often sits.
+for (const [name, status, type, body, problem] of [
+  ['a 503 text page', 503, 'text/plain', 'down', /^the Arbitrum RPC at 127\.0\.0\.1:\d+ answered eth_getBalance with HTTP 503: re-run, or set ARBITRUM_RPC_URL to another Arbitrum RPC$/],
+  ['a 502 HTML page', 502, 'text/html', '<html>502 Bad Gateway</html>', /^the Arbitrum RPC at 127\.0\.0\.1:\d+ answered eth_getBalance with HTTP 502: re-run, or set ARBITRUM_RPC_URL to another Arbitrum RPC$/],
+  ['a 200 HTML page', 200, 'text/html', '<html>sign in</html>', /^the Arbitrum RPC at 127\.0\.0\.1:\d+ answered eth_getBalance with something other than JSON-RPC: re-run, or set ARBITRUM_RPC_URL to another Arbitrum RPC$/],
+  ['a 200 JSON null', 200, 'application/json', 'null', /^the Arbitrum RPC at 127\.0\.0\.1:\d+ answered eth_getBalance with something other than JSON-RPC: /],
+]) {
+  test(`jsonRpc on ${name} names the chain, the host and what it answered, not the URL's path`, async () => {
+    const server = createServer((req, res) => res.writeHead(status, { 'content-type': type }).end(body));
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const err = await jsonRpc(`http://127.0.0.1:${server.address().port}/v2/secret-api-key`, 'eth_getBalance', []).catch((e) => e);
+      assert.match(err.message, problem);
+      assert.doesNotMatch(err.message, /secret-api-key/);
+    } finally {
+      server.close();
+    }
+  });
+}
 
 // A run as the purchase flow leaves it: merchant.json first, then its events, the last one `tail`.
 const writeRun = (runsDir, name, events, tail = '') => {

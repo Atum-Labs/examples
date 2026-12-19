@@ -70,10 +70,10 @@ export function refundFile({ paymentId, dir }, runsDir) {
 
 /**
  * The state reads and report for a wallet paying from `source` ({ token, symbol, decimals, chainName,
- * typicalDeposit, paymentsNeeded, maxBalance, maxGas, maxApprove }).
+ * typicalDeposit, paymentsNeeded, maxBalance, maxGas, maxApprove, rpcSetting }).
  */
 export function walletState(source) {
-  const { token, symbol, decimals, chainName, typicalDeposit, paymentsNeeded, maxBalance, maxGas, maxApprove } = source;
+  const { token, symbol, decimals, chainName, typicalDeposit, paymentsNeeded, maxBalance, maxGas, maxApprove, rpcSetting } = source;
   const whole = (n) => n / 10n ** BigInt(decimals);
 
   /** The lines to print for the wallet's state, and what is wrong with it. */
@@ -104,8 +104,12 @@ export function walletState(source) {
     };
   }
 
-  /** A JSON-RPC call to `url`; an RPC that doesn't answer says so, naming the call. */
+  /**
+   * A JSON-RPC call to `url`; an RPC that doesn't answer, or answers with an HTTP error or something
+   * other than JSON, says so, naming the call and the host (the URL itself may carry an API key).
+   */
   async function jsonRpc(url, method, params) {
+    const host = new URL(url).host;
     let res;
     try {
       res = await fetch(url, {
@@ -116,10 +120,12 @@ export function walletState(source) {
       });
     } catch (err) {
       if (err.name === 'TimeoutError') throw new Error(`no answer from the ${chainName} RPC for ${method} within 30 s: re-run`);
-      const host = new URL(url).host;
       throw Object.assign(new Error(`couldn't reach the ${chainName} RPC at ${host} (${err.cause?.code ?? err.message}): allow network access to ${host}, then run the command again`), { unreachable: host });
     }
-    const body = await res.json();
+    const other = `re-run, or set ${rpcSetting} to another ${chainName} RPC`;
+    if (!res.ok) throw new Error(`the ${chainName} RPC at ${host} answered ${method} with HTTP ${res.status}: ${other}`);
+    const body = await res.json().catch(() => undefined);
+    if (!body || typeof body !== 'object') throw new Error(`the ${chainName} RPC at ${host} answered ${method} with something other than JSON-RPC: ${other}`);
     if (body.error) throw new Error(`${method}: ${body.error.message}`);
     return body.result;
   }
