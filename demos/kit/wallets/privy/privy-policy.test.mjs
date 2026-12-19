@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { approvePolicy, depositPolicy, policyProblems } from './privy-policy.mjs';
 import { privySigner } from './privy-signer.mjs';
 import { DEPOSIT_TYPED_DATA_TYPES } from '../../atum/deposit-check.mjs';
-import { preparedFor, PRODUCTION_DEPOSIT_PINS, TEST_AGENT } from '../../test/test-support.mjs';
+import { DEPOSIT_TWEAKS, preparedFor, PRODUCTION_DEPOSIT_PINS, TEST_AGENT } from '../../test/test-support.mjs';
 import { Interface } from 'ethers';
 
 const ARBITRUM_USDC = '0xaf88d065e77c8cC2239327C5EDb3A432268e5831';
@@ -24,8 +24,9 @@ test('the deposit rule names the typed data types the signer sends', () => {
 
 // A local stand-in for Privy's rule matching, as its docs describe it: a request is allowed when every
 // condition of some ALLOW rule for its method holds. Fields are dot paths; eq compares the strings as
-// given, lte the numbers. It checks the policy's paths and values against what this tool really sends;
-// how the real Privy compares (address case, number formats) is for the live probe to confirm.
+// given, lte the numbers. It checks the policy's paths and values against what this tool really sends,
+// but it coerces values, so how the real Privy compares them (address case, the hex cap against a
+// decimal amount) is for privy-live.test.mjs, which runs the same requests against a Privy test app.
 function allows(policy, method, request) {
   const read = (c) => {
     if (c.field_source === 'ethereum_typed_data_domain') return request.typed_data.domain[c.field];
@@ -76,17 +77,7 @@ test('the agent\'s policy allows a deposit of exactly the cap', async () => {
   assert.equal(allows(agent(), 'eth_signTypedData_v4', sent), true);
 });
 
-const tweaks = {
-  'another spender': (td) => (td.message.spender = '0x000000000000000000000000000000000000dEaD'),
-  'another token': (td) => (td.message.permitted.token = '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9'),
-  'more than the cap': (td) => (td.message.permitted.amount = '101001'),
-  'another reserver': (td) => (td.message.witness.reserver = '0x000000000000000000000000000000000000bEEF'),
-  'another releaser': (td) => (td.message.witness.releaser = '0x000000000000000000000000000000000000bEEF'),
-  'another chain': (td) => (td.domain.chainId = 8453),
-  'another contract': (td) => (td.domain.verifyingContract = '0x1111111111111111111111111111111111111111'),
-  'other types': (td) => td.types.DepositWitness.reverse(),
-};
-for (const [what, tweak] of Object.entries(tweaks)) {
+for (const [what, tweak] of Object.entries(DEPOSIT_TWEAKS)) {
   test(`the agent's policy denies a deposit with ${what}`, async () => {
     const sent = await sentTypedData(await preparedFor('you', {}, { payer: PAYER }));
     tweak(sent.typed_data);

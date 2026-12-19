@@ -31,6 +31,21 @@ export const PRODUCTION_DEPOSIT_PINS = Object.freeze({
   releaser: '0x27050EE47befC43F4dF7807a7AA8073039e5fa89',
 });
 
+/**
+ * One-field changes to the deposit typed data the Privy signer sends, each of which the agent's policy
+ * must deny: privy-policy.test.mjs checks them against its stand-in, privy-live.test.mjs against Privy.
+ */
+export const DEPOSIT_TWEAKS = Object.freeze({
+  'another spender': (td) => (td.message.spender = '0x000000000000000000000000000000000000dEaD'),
+  'another token': (td) => (td.message.permitted.token = '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9'),
+  'more than the cap': (td) => (td.message.permitted.amount = '101001'),
+  'another reserver': (td) => (td.message.witness.reserver = '0x000000000000000000000000000000000000bEEF'),
+  'another releaser': (td) => (td.message.witness.releaser = '0x000000000000000000000000000000000000bEEF'),
+  'another chain': (td) => (td.domain.chainId = 8453),
+  'another contract': (td) => (td.domain.verifyingContract = '0x1111111111111111111111111111111111111111'),
+  'other types': (td) => td.types.DepositWitness.reverse(),
+});
+
 // The stack the kit's tests pay with, the one the saved fixtures were recorded on: a wallet on Arbitrum
 // paying merchants on Base in USDC, at most 0.10 USDC a payment.
 export const BASE_USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
