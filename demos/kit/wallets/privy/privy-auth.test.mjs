@@ -40,6 +40,16 @@ test('no body, or an empty one, is signed as ""', () => {
   assert.match(signaturePayload({ ...request, body: { a: 1 } }), /"body":\{"a":1\}/);
 });
 
+test('every trailing slash is dropped from the url, and a long run of slashes elsewhere is kept, quickly', () => {
+  const urlOf = (url) => JSON.parse(signaturePayload({ method: 'GET', url, headers: { 'privy-app-id': 'app-1' } })).url;
+  assert.equal(urlOf('https://api.privy.io/v1/wallets/w1///'), 'https://api.privy.io/v1/wallets/w1');
+  assert.equal(urlOf('https://api.privy.io/v1//wallets/w1'), 'https://api.privy.io/v1//wallets/w1');
+  const slashes = `https://api.privy.io${'/'.repeat(200_000)}x`;
+  const started = performance.now();
+  assert.equal(urlOf(slashes), slashes);
+  assert.ok(performance.now() - started < 1000, `took ${Math.round(performance.now() - started)} ms`);
+});
+
 test('a payload without privy-app-id is refused', () => {
   assert.throws(() => signaturePayload({ method: 'PATCH', url: 'https://api.privy.io/v1/wallets/w1', body: {}, headers: {} }), /needs its privy-app-id/);
 });

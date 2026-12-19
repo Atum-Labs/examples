@@ -106,7 +106,14 @@ export function signaturePayload({ method, url, body, headers }) {
   const signed = Object.fromEntries(SIGNED_HEADERS.filter((h) => headers[h] !== undefined).map((h) => [h, String(headers[h])]));
   if (!signed['privy-app-id']) throw new Error('a signed Privy request needs its privy-app-id header');
   const empty = body === undefined || (body !== null && typeof body === 'object' && Object.keys(body).length === 0);
-  return canonicalJson({ version: 1, method, url: url.replace(/\/+$/, ''), body: empty ? '' : body, headers: signed });
+  return canonicalJson({ version: 1, method, url: withoutTrailingSlashes(url), body: empty ? '' : body, headers: signed });
+}
+
+// A loop, not /\/+$/: that regex takes time quadratic in a run of slashes that isn't at the end.
+function withoutTrailingSlashes(url) {
+  let end = url.length;
+  while (end > 0 && url[end - 1] === '/') end -= 1;
+  return url.slice(0, end);
 }
 
 /** The privy-authorization-signature for the request, signed with `key` (a KeyObject from authorizationKey). */
