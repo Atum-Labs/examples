@@ -10,6 +10,13 @@ import path from 'node:path';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { x402Binding, x402Merchant, decode402 } from '../merchants/x402-standard-scheme/x402-merchant.mjs';
+import { privyWalletAdmin } from '../wallets/privy/privy-wallet-admin.mjs';
+import { createKeyFiles, readKeyFile } from '../wallets/privy/privy-auth.mjs';
+
+/** A PRIVY_KEYS_DIR with a wallet admin's and an agent's key, made once per test file, and its agent's key. */
+export const TEST_KEYS_DIR = path.join(mkdtempSync(path.join(tmpdir(), 'kit-keys-')), 'privy');
+createKeyFiles(TEST_KEYS_DIR);
+export const TEST_AGENT = readKeyFile(path.join(TEST_KEYS_DIR, 'agent.key'));
 
 /** The mainnet fulfillment proxy that can authorize (the demo names it through FULFILLMENT_PROXY). */
 export const FULFILLMENT_PROXY_0X1FAF = '0x1FaF7640110Fb09BaD288dBEf5B4f676b0eC1932';
@@ -22,6 +29,21 @@ export const PRODUCTION_DEPOSIT_PINS = Object.freeze({
   escrow: '0x815d450F443466d52D3c1fB7a57D74D463D1E6F0',
   reserver: '0xA8062A58adBF640D4eA994da355C124F5866720C',
   releaser: '0x27050EE47befC43F4dF7807a7AA8073039e5fa89',
+});
+
+/**
+ * One-field changes to the deposit typed data the Privy signer sends, each of which the agent's policy
+ * must deny: privy-policy.test.mjs checks them against its stand-in, privy-live.test.mjs against Privy.
+ */
+export const DEPOSIT_TWEAKS = Object.freeze({
+  'another spender': (td) => (td.message.spender = '0x000000000000000000000000000000000000dEaD'),
+  'another token': (td) => (td.message.permitted.token = '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9'),
+  'more than the cap': (td) => (td.message.permitted.amount = '101001'),
+  'another reserver': (td) => (td.message.witness.reserver = '0x000000000000000000000000000000000000bEEF'),
+  'another releaser': (td) => (td.message.witness.releaser = '0x000000000000000000000000000000000000bEEF'),
+  'another chain': (td) => (td.domain.chainId = 8453),
+  'another contract': (td) => (td.domain.verifyingContract = '0x1111111111111111111111111111111111111111'),
+  'other types': (td) => td.types.DepositWitness.reverse(),
 });
 
 // The stack the kit's tests pay with, the one the saved fixtures were recorded on: a wallet on Arbitrum
@@ -41,6 +63,22 @@ export const TEST_SOURCE_ASSET = `${TEST_SOURCE.network}/erc20:${TEST_SOURCE.tok
 export const TEST_DESTINATION = Object.freeze({ network: 'eip155:8453', token: BASE_USDC, decimals: 6, label: 'USDC on Base', chainName: 'Base' });
 export const TEST_MAX_AMOUNT = 100000n;
 export const testBinding = x402Binding({ destination: TEST_DESTINATION, maxAmount: TEST_MAX_AMOUNT });
+
+/** The wallet admin for the test stack's Privy wallet, with the demo's limits unless `over` changes them. */
+export function testWalletAdmin(over = {}) {
+  return privyWalletAdmin({
+    ...TEST_SOURCE,
+    depositPins: PRODUCTION_DEPOSIT_PINS,
+    maxDeposit: testBinding.maxSourceAmount,
+    typicalDeposit: 5050n,
+    paymentsNeeded: 2n,
+    maxBalance: 5_000_000n,
+    maxGas: 1_000_000_000_000_000n,
+    maxApprove: 2_000_000n,
+    defaultRunsDir: path.join(tmpdir(), 'kit-test-runs'),
+    ...over,
+  });
+}
 
 /**
  * The purchase flow's cfg for the test stack, from settings in the environment's shape (GATEWAY_URL,

@@ -12,9 +12,10 @@ A second stack (a shell skill paying from a raw key file) is built in the tests,
 | --- | --- |
 | `atum/` | The purchase flow (`purchase.mjs`): quote, prepare, sign, submit, wait for the transfer authorization, and resume. `atum-gateway.mjs` talks to the Payment Gateway. `deposit-check.mjs` holds the checks a wallet runs on a deposit before it signs. |
 | `merchants/x402-standard-scheme/` | The merchant adapter for x402 merchants on the standard scheme (`exact`), built on the job [`x402-make-payments-standard-scheme`](../../jobs/x402-make-payments-standard-scheme). |
-| `wallets/privy/` | A Privy server wallet's signer. |
+| `wallets/privy/` | A Privy server wallet: the signer, the wallet admin's commands, and the Privy setup that holds the agent's key to deposits ([below](#the-privy-wallet)). |
+| `wallets/wallet-state.mjs` | What every wallet admin reads and reports: the token balance, the Permit2 allowance, gas, and contract code. |
 | `wallets/raw-key/` | A raw private key in a file, kept outside the app folder. |
-| `runs/` | Run records, locks and heartbeats (`run-record.mjs`), and the rules that read a record into the agent's next step (`run-rules.mjs`). |
+| `runs/` | Run records, locks and heartbeats (`run-record.mjs`), the rules that read a record into the agent's next step (`run-rules.mjs`), and the refunds waiting that a wallet admin's `status` names (`refunds-waiting.mjs`). |
 | `agent/` | The one command an agent skill runs (`skill-command.mjs`): `balance`, `preview`, `buy`, `resume` and `status`, each ending on one `next:` line. |
 | `text.mjs` | Amounts, explorer links, and merchant text made safe to print. |
 
@@ -39,6 +40,22 @@ The interfaces:
 Before a wallet signs, `checkDeposit` compares the deposit's settlement vault (the Permit2 spender), reserver (the settlement operator the vault pays) and releaser with the stack's `depositPins: { escrow, reserver, releaser }` for the source chain. They come from the stack, never from the gateway's `/v1/defaults`, where the SDK gets them: a wrong or intercepted gateway could otherwise route the deposit to itself. A chain the stack pins nothing for is refused before anything is signed.
 
 The pins known today are production mainnet's, the same on Base (`eip155:8453`) and Arbitrum (`eip155:42161`); the kit's tests check them against production's recorded `/v1/defaults` in `test/fixtures/`. No testnet is pinned, so the x402 job's default chain, Arbitrum Sepolia, is refused today.
+
+### The Privy wallet
+
+Privy holds the wallet's private key. Two authorization keys, which `wallet-admin keys` makes in `~/.atum-demo/privy/` (or `PRIVY_KEYS_DIR`), decide what can use it:
+
+- **The wallet admin's key** (`admin.key`) owns the wallet and both of its Privy policies. Privy takes a change to any of them only with this key's signature, and `approve` is signed with it. Back it up: without it, the wallet can't be changed again.
+- **The agent's key** (`agent.key`) is the wallet's one additional signer. Privy holds it to the deposit-only policy: a Permit2 deposit of the stack's token to the pinned settlement vault, of at most one payment.
+
+The agent carries its key and the app credential. Together they can sign only what the deposit-only policy allows, and neither can change the wallet, its policies or its allowance. `wallet-admin setup` puts this in place, and `wallet-admin status` checks it.
+
+What this limits, and what it doesn't:
+
+- **The allowance is the agent's budget.** The agent can deposit at most the Permit2 allowance the wallet admin approves, in total across payments. Approve only what the demo needs. `approve --amount` sets the allowance to that amount, so `approve --amount 0` revokes it, for example if the agent's key may have leaked.
+- **The policy pins where a deposit goes, not which payment it's for.** The signer checks each deposit against its payment before it signs, but a compromised agent holding its key could sign a deposit to the settlement vault for another payment, within the allowance.
+
+The setup is Privy's. Another wallet adapter brings its own way to hold the agent to deposits, such as a person approving each one (`quoteWindowSeconds`).
 
 ## Rules
 

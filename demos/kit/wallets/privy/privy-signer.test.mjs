@@ -2,10 +2,13 @@ import { test } from 'node:test';
 import { createServer } from 'node:http';
 import assert from 'node:assert/strict';
 import { privySigner, privyEnv } from './privy-signer.mjs';
-import { preparedFor, ARBITRUM_DEFAULTS, FULFILLMENT_PROXY_0X1FAF, PRODUCTION_DEPOSIT_PINS } from '../../test/test-support.mjs';
+import { preparedFor, ARBITRUM_DEFAULTS, FULFILLMENT_PROXY_0X1FAF, PRODUCTION_DEPOSIT_PINS, TEST_AGENT, TEST_KEYS_DIR, testWalletAdmin } from '../../test/test-support.mjs';
 import { createSenderSigner } from '@atumlabs/payment-gateway-client';
 import { privateKeyToAccount } from 'viem/accounts';
 import { keccak256, toUtf8Bytes } from 'ethers';
+import { createPublicKey, verify } from 'node:crypto';
+import { readKeyFiles, signaturePayload } from './privy-auth.mjs';
+import { fakePrivyApi } from '../../test/fake-privy.mjs';
 
 const ARBITRUM = 'eip155:42161';
 const ARBITRUM_USDC = '0xaf88d065e77c8cC2239327C5EDb3A432268e5831';
@@ -52,6 +55,7 @@ const opts = (fetch, over = {}) => ({
   appId: 'app-1',
   walletId: 'wallet-1',
   authorization: 'hsurr:surrogate-value',
+  agent: TEST_AGENT,
   network: ARBITRUM,
   token: ARBITRUM_USDC,
   pins: PRODUCTION_DEPOSIT_PINS,
@@ -375,12 +379,12 @@ test('a request Privy calls expired (a 401 with no code) is the quote window, no
 
 // Privy doesn't document how it answers a request its policy denies; any 4xx naming a policy is read
 // as one, so it isn't mistaken for a bad credential.
-test('a Privy answer naming a policy says the demo policy refused it, not the credential', async () => {
+test('a Privy answer naming a policy says the agent\'s policy refused it, not the credential', async () => {
   const { fetch } = fakeFetch(async () => json(403, { error: 'Request denied by policy', code: 'policy_violation' }));
 
   const err = await privySigner(opts(fetch)).sign(await signedMessage()).catch((e) => e);
 
-  assert.match(err.message, /^Privy's policy refused the deposit \(403 policy_violation: Request denied by policy\): the wallet admin checks the wallet's Privy policy; nothing was signed or submitted$/);
+  assert.match(err.message, /^Privy's policy refused the deposit \(403 policy_violation: Request denied by policy\): the wallet admin checks the agent's policy with status; nothing was signed or submitted$/);
 });
 
 test('an invalid wallet id names PRIVY_WALLET_ID', async () => {
@@ -460,4 +464,44 @@ test('setup refusals carry reason setup; a Privy outage does not', async () => {
   assert.equal(await reasonOf(fakeFetch(() => json(403, { error: 'Request denied by policy', code: 'policy_violation' })).fetch), 'setup');
   assert.equal(await reasonOf(fakeFetch(() => json(503, { error: 'Service unavailable' })).fetch), undefined);
   assert.equal(await reasonOf(fakeFetch(() => json(401, PRIVY_EXPIRED)).fetch), undefined);
+});
+
+// The agent's key: the wallet's additional signer, which Privy holds to the deposit-only policy.
+test('sign signs its request with the agent\'s key, over the request as sent, the quote deadline included', async () => {
+  const { fetch, calls } = viemPrivy();
+  await privySigner(opts(fetch)).sign(await signedMessage());
+  const { url, init } = calls[0];
+  const payload = signaturePayload({ method: init.method, url, body: JSON.parse(init.body), headers: init.headers });
+  assert.match(payload, /"privy-request-expiry":"\d+"/);
+  const publicKey = createPublicKey({ key: Buffer.from(TEST_AGENT.publicKey, 'base64'), format: 'der', type: 'spki' });
+  assert.equal(verify('sha256', Buffer.from(payload), publicKey, Buffer.from(init.headers['privy-authorization-signature'], 'base64')), true);
+});
+
+test('sign refuses without the agent\'s key, after its checks and before calling Privy', async () => {
+  const { fetch, calls } = viemPrivy();
+  await assert.rejects(privySigner(opts(fetch, { agent: undefined })).sign(await signedMessage()), /refusing to sign: no agent's key to sign the request with/);
+  assert.equal(calls.length, 0);
+});
+
+test('a Privy refusal of the signature is a setup problem that names the agent\'s key', async () => {
+  const { fetch } = fakeFetch(async () => json(401, { error: 'Invalid authorization signature', code: 'unauthorized' }));
+  const err = await privySigner(opts(fetch)).sign(await signedMessage()).catch((e) => e);
+  assert.equal(err.reason, 'setup');
+  assert.match(err.message, /^Privy refused the agent's signature \(401 unauthorized: Invalid authorization signature\): the wallet's signer must be the agent's key \(.*agent\.key\); the wallet admin checks it with status; nothing was signed or submitted$/);
+});
+
+test('on a wallet setup made, the deposit is signed by the agent\'s key quorum, not the owner\'s', async () => {
+  const account = privateKeyToAccount(WALLET_KEY);
+  const api = fakePrivyApi({
+    wallet: { id: 'wallet-1', address: WALLET_ADDRESS, owner_id: null, additional_signers: [], policy_ids: [] },
+    signTypedData: (td) => account.signTypedData({ domain: td.domain, types: td.types, primaryType: td.primary_type, message: td.message }),
+  });
+  const keys = readKeyFiles(TEST_KEYS_DIR);
+  await testWalletAdmin().setUpWallet({ privy: { apiUrl: 'https://api.privy.io', appId: 'app-1', walletId: 'wallet-1', authorization: 'hsurr:surrogate-value', fetch: api.fetch }, payer: WALLET_ADDRESS, keys });
+
+  const { signature } = await privySigner(opts(api.fetch)).sign(await signedMessage());
+  assert.match(signature, /^0x[0-9a-f]{130}$/);
+  const wallet = api.state.wallets['wallet-1'];
+  assert.deepEqual(api.rpcs.map((c) => c.signer), [wallet.additional_signers[0].signer_id]);
+  assert.notEqual(wallet.additional_signers[0].signer_id, wallet.owner_id);
 });
