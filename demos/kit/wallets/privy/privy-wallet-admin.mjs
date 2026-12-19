@@ -29,12 +29,12 @@ import { createKeyFiles, keysDir, readKeyFiles } from './privy-auth.mjs';
 import { approvePolicy, depositPolicy } from './privy-policy.mjs';
 import { readSetup, setUp, setupProblems } from './privy-setup.mjs';
 import { PERMIT2 } from '../../atum/deposit-check.mjs';
-import { erc20, statusRefunds, walletState } from '../wallet-state.mjs';
+import { erc20, walletState } from '../wallet-state.mjs';
 import { readRuns } from '../../runs/run-record.mjs';
+import { statusRefunds } from '../../runs/refunds-waiting.mjs';
 import { txLink } from '../../text.mjs';
 
 export { PERMIT2 };
-export { refundsWaiting, statusRefunds, refundFile } from '../wallet-state.mjs';
 export { PRIVY_TIMEOUT_MS };
 
 /** The error for a failed answer to the `what`, read by privyAnswer. */
