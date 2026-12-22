@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { refundsWaiting, refundFile, runDirs, statusRefunds } from './refunds-waiting.mjs';
 
-// A refund_available deposit stays in the settlement vault until someone submits its refund signature, and the
+// A refund_available deposit stays in the smart contract until someone submits its refund signature, and the
 // pay run has stopped watching by then: status names each one.
 test('refundsWaiting lists the payments whose status is refund_available, with their run dir and that status', async () => {
   const runs = [

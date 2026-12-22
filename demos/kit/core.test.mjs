@@ -417,10 +417,10 @@ test('statusOutcome: an authorization is ready to send', () => {
   assert.equal(statusOutcome({ status: 'pending', fulfillment_authorization: {} }, { runDir: RUN_DIR }).kind, 'authorized');
 });
 
-test('statusOutcome: refund_available says the deposit waits in the settlement vault for a submitted refund', () => {
+test('statusOutcome: refund_available says the deposit waits in the smart contract for a submitted refund', () => {
   const { kind, lines } = statusOutcome({ status: 'refund_available', transactions: { deposit: DEPOSIT } }, { runDir: RUN_DIR });
   assert.equal(kind, 'refund-available');
-  assert.match(lines.join('\n'), /stays in the settlement vault until the refund signature is submitted/);
+  assert.match(lines.join('\n'), /stays in the smart contract until the refund signature is submitted/);
   assert.doesNotMatch(lines.join('\n'), /refunded after the deadline/);
 });
 
@@ -430,7 +430,7 @@ test('statusOutcome: refund_available wins over a retained authorization and ask
   const status = { status: 'refund_available', fulfillment_authorization: {}, transactions: { deposit: DEPOSIT } };
   const { kind, lines } = statusOutcome(status, { runDir: RUN_DIR });
   assert.equal(kind, 'refund-available');
-  assert.match(lines.join('\n'), /stays in the settlement vault until the refund signature is submitted/);
+  assert.match(lines.join('\n'), /stays in the smart contract until the refund signature is submitted/);
 });
 
 test('statusOutcome: refunded wins over a retained authorization', () => {

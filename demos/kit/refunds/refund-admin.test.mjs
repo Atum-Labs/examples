@@ -75,7 +75,7 @@ const refused = [
   ['chain-8453', true, /chainId: the refund is for chain 8453, expected 42161 \(Arbitrum\)/],
   ['other-depositor', true, /depositor: the refund pays "0x2222222222222222222222222222222222222222", expected the demo wallet 0x85A0bcaA77C855A0F48f0c589642F35062A47F85/],
   ['other-deposit-id', false, /depositId: the refund is for deposit "0x[0-9a-f]{64}", expected the payment 0xefd47aa3f3d41447e98ba5740691762ff58fd051db218e1ef490dac919b6196a/],
-  ['other-escrow', false, /verifyingContract: the refund is for escrow "0x1111111111111111111111111111111111111111", expected 0x815d450F443466d52D3c1fB7a57D74D463D1E6F0/],
+  ['other-escrow', false, /verifyingContract: the refund is for the smart contract "0x1111111111111111111111111111111111111111", expected 0x815d450F443466d52D3c1fB7a57D74D463D1E6F0/],
 ];
 for (const [variant, setting, problem] of refused) {
   test(`witnessProblems refuses the ${variant} witness, naming the field and whether a setting may be wrong`, () => {
@@ -102,7 +102,7 @@ test('signatureProblem refuses a signature that is not 65 bytes of hex', () => {
   }
 });
 
-// The settlement vault checks with OpenZeppelin's SignatureChecker, which refuses v 0/1 and a high s.
+// The smart contract checks with OpenZeppelin's SignatureChecker, which refuses v 0/1 and a high s.
 const withV = (signature, v) => signature.slice(0, 130) + v.toString(16).padStart(2, '0');
 const sig = available.refund_signature.signature;
 const CURVE_ORDER = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
@@ -457,8 +457,8 @@ test('a dry run simulates the refund the escrow would take, prints what it would
     const [input] = escrowAbi.decodeFunctionData('refund', tx.data);
     assert.equal(input.refundSignature, available.refund_signature.signature);
     assert.deepEqual(input.refundWitness.toObject(), parsed(available).witness);
-    assert.match(text, /refund 5000 of token 0xaf88d065e77c8cC2239327C5EDb3A432268e5831 to 0x85A0bcaA77C855A0F48f0c589642F35062A47F85 from escrow 0x815d450F443466d52D3c1fB7a57D74D463D1E6F0, signed by releaser 0x25B9338eF2D66Ece482663EC9897b21d603eADDB/);
-    assert.match(text, /the escrow accepts it \(simulated\)/);
+    assert.match(text, /refund 5000 of token 0xaf88d065e77c8cC2239327C5EDb3A432268e5831 to 0x85A0bcaA77C855A0F48f0c589642F35062A47F85 from the smart contract 0x815d450F443466d52D3c1fB7a57D74D463D1E6F0, signed by releaser 0x25B9338eF2D66Ece482663EC9897b21d603eADDB/);
+    assert.match(text, /the smart contract accepts it \(simulated\)/);
     assert.match(text, /dry run: nothing sent; re-run with --send to submit/);
   } finally {
     s.close();
@@ -539,19 +539,19 @@ test('main --send says the payment is already refunded when the escrow no longer
 // Every simulation outcome but success, run with --send and a key: none may send anything.
 const simulationOutcomes = [
   ['DepositNotFound and no Refunded event', { ...reverts(forkReverts.DepositNotFound), eth_getLogs: [] }, 1,
-    /the escrow no longer holds the deposit and no refund of it was found \(released\?\): nothing sent, contact Atum support with the payment id/],
+    /the smart contract no longer holds the deposit and no refund of it was found \(released\?\): nothing sent, contact Atum support with the payment id/],
   ['InvalidWitnessValues', reverts(forkReverts.InvalidWitnessValues), 1,
-    new RegExp(`the escrow refuses it: InvalidWitnessValues\\(${PAYMENT_ID}, 0x27a2562c[0-9a-f]{56}, 0xd85c0f59[0-9a-f]{56}\\); nothing sent: the signed refund does not match the deposit; contact Atum support`)],
-  ['InvalidSignature', reverts(forkReverts.InvalidSignature), 1, /the escrow refuses it: InvalidSignature\(\); nothing sent: the signed refund does not match the deposit; contact Atum support/],
+    new RegExp(`the smart contract refuses it: InvalidWitnessValues\\(${PAYMENT_ID}, 0x27a2562c[0-9a-f]{56}, 0xd85c0f59[0-9a-f]{56}\\); nothing sent: the signed refund does not match the deposit; contact Atum support`)],
+  ['InvalidSignature', reverts(forkReverts.InvalidSignature), 1, /the smart contract refuses it: InvalidSignature\(\); nothing sent: the signed refund does not match the deposit; contact Atum support/],
   // Not captured on the fork (pausing needs the owner): OpenZeppelin's Pausable error, encoded here.
-  ['EnforcedPause', reverts(escrowAbi.encodeErrorResult('EnforcedPause', [])), 1, /the escrow is paused: nothing sent, re-run later/],
-  ['an unknown error', reverts('0xdeadbeef0000'), 1, /the escrow refuses it: unknown error 0xdeadbeef0000; nothing sent: contact Atum support/],
+  ['EnforcedPause', reverts(escrowAbi.encodeErrorResult('EnforcedPause', [])), 1, /the smart contract is paused: nothing sent, re-run later/],
+  ['an unknown error', reverts('0xdeadbeef0000'), 1, /the smart contract refuses it: unknown error 0xdeadbeef0000; nothing sent: contact Atum support/],
   ['Error(string)', reverts(new Interface([]).encodeErrorResult('Error', ['SafeERC20: low-level call failed'])), 1,
-    /the escrow refuses it: Error\("SafeERC20: low-level call failed"\); nothing sent: contact Atum support/],
-  ['a revert without data', reverts(undefined), 1, /the escrow refuses it: a revert without data; nothing sent: contact Atum support/],
+    /the smart contract refuses it: Error\("SafeERC20: low-level call failed"\); nothing sent: contact Atum support/],
+  ['a revert without data', reverts(undefined), 1, /the smart contract refuses it: a revert without data; nothing sent: contact Atum support/],
   ['an RPC error, not a revert', { eth_call: () => ({ error: { code: -32000, message: 'header not found' } }) }, 1,
     /no answer from the Arbitrum RPC at 127\.0\.0\.1:\d+ \(eth_call: header not found\): nothing sent, re-run/],
-  ['QuoteHashCannotBeEmpty', reverts(forkReverts.QuoteHashCannotBeEmpty), 1, /the escrow refuses it: QuoteHashCannotBeEmpty\(\); nothing sent: the signed refund does not match the deposit; contact Atum support/],
+  ['QuoteHashCannotBeEmpty', reverts(forkReverts.QuoteHashCannotBeEmpty), 1, /the smart contract refuses it: QuoteHashCannotBeEmpty\(\); nothing sent: the signed refund does not match the deposit; contact Atum support/],
 ];
 for (const [name, rpc, exit, line] of simulationOutcomes) {
   test(`main --send stops when the simulation gives ${name}, sending nothing`, async () => {
@@ -567,7 +567,7 @@ for (const [name, rpc, exit, line] of simulationOutcomes) {
   });
 }
 
-// A signature the settlement vault refuses goes to its simulation, which reverts InvalidSignature(): the one check.
+// A signature the smart contract refuses goes to its simulation, which reverts InvalidSignature(): the one check.
 const refusedSignatures = [
   ['by another key than the releaser', variants['other-signer'].refund_signature.signature],
   ['with v 0 or 1', withV(sig, Number.parseInt(sig.slice(130), 16) - 27)],
@@ -579,7 +579,7 @@ for (const [name, signature] of refusedSignatures) {
     try {
       const { code, text } = await run(['--payment', PAYMENT_ID, '--send'], { ...s.env, ...WITH_KEY });
       assert.equal(code, 1, text);
-      assert.match(text, /the escrow refuses it: InvalidSignature\(\); nothing sent: the signed refund does not match the deposit; contact Atum support/);
+      assert.match(text, /the smart contract refuses it: InvalidSignature\(\); nothing sent: the signed refund does not match the deposit; contact Atum support/);
       const call = s.requests.find((r) => r.method === 'eth_call');
       assert.equal(escrowAbi.decodeFunctionData('refund', call.params[0].data)[0].refundSignature, signature);
       assert.ok(!methods(s).includes('eth_sendRawTransaction'), methods(s).join(', '));
@@ -652,7 +652,7 @@ test('main --send signs the refund locally, names its transaction before sending
   }
 });
 
-// A stack whose wallet deposits on Base: the settlement vault has the same address there, and the chain-8453
+// A stack whose wallet deposits on Base: the escrow contract has the same address there, and the chain-8453
 // variant is this refund signed for it.
 const BASE_SOURCE = { ...SOURCE, network: 'eip155:8453', chainName: 'Base', rpcSetting: 'BASE_RPC_URL', defaultRpc: 'https://mainnet.base.org' };
 
@@ -777,7 +777,7 @@ test('main --send names the reason when the refund is mined but reverted', async
 test('main --send says so when the mined refund carries no Refunded event of the escrow', async () => {
   const { code, text } = await sendRun(sendable({ eth_getTransactionReceipt: ([hash]) => ({ transactionHash: hash, status: '0x1', blockNumber: '0x17d78500', logs: [] }) }));
   assert.equal(code, 1, text);
-  assert.match(text, /the refund is mined in https:\/\/arbiscan.io\/tx\/0x[0-9a-f]{64} but carries no Refunded event of the escrow: re-run without --send to check, and contact Atum support with the payment id if it still shows refund_available/);
+  assert.match(text, /the refund is mined in https:\/\/arbiscan.io\/tx\/0x[0-9a-f]{64} but carries no Refunded event of the smart contract: re-run without --send to check, and contact Atum support with the payment id if it still shows refund_available/);
 });
 
 // A batch refund (Escrow.refundMany) emits RefundedMany with the witnesses, and no Refunded per deposit.
@@ -830,7 +830,7 @@ test('main says it could not search the escrow logs when the RPC refuses the sea
     try {
       const { code, text } = await run(['--payment', PAYMENT_ID], s.env);
       assert.equal(code, 1, text);
-      assert.match(text, /the escrow no longer holds the deposit, and its refund events could not be searched \(.+\): nothing sent; look up the payment on https:\/\/arbiscan\.io\/address\/0x815d450F443466d52D3c1fB7a57D74D463D1E6F0#events/);
+      assert.match(text, /the smart contract no longer holds the deposit, and its refund events could not be searched \(.+\): nothing sent; look up the payment on https:\/\/arbiscan\.io\/address\/0x815d450F443466d52D3c1fB7a57D74D463D1E6F0#events/);
       assert.doesNotMatch(text, /no answer from the Arbitrum RPC/);
     } finally {
       s.close();
@@ -884,6 +884,6 @@ test('main --send does not take a Refunded event of another deposit, or from ano
   for (const log of [fromOther, ofOtherDeposit]) {
     const { code, text } = await sendRun(sendable({ eth_getTransactionReceipt: ([hash]) => ({ transactionHash: hash, status: '0x1', blockNumber: '0x17d78500', logs: [log] }) }));
     assert.equal(code, 1, text);
-    assert.match(text, /carries no Refunded event of the escrow/);
+    assert.match(text, /carries no Refunded event of the smart contract/);
   }
 });

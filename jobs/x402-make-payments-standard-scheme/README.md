@@ -15,10 +15,10 @@ The payment requests a transfer authorization. In an ordinary Atum payment the s
 1. **Ask the merchant.** The client requests the resource and gets `402 Payment Required` with the merchant's offers.
 2. **Pick an offer.** It takes the first offer the settlement operator's transfer can pay ([`src/entry.ts`](src/entry.ts)), and refuses before signing anything if there is none.
 3. **Request a transfer authorization.** It prepares an Atum payment whose executor asks for a transfer authorization rather than a payout, checks the prepared request pays the merchant's `payTo` the merchant's amount, signs the deposit, and submits it ([`src/authorization.ts`](src/authorization.ts)).
-4. **Wait for the transfer authorization.** The settlement operator takes the deposit into the settlement vault, then signs an EIP-3009 `transferWithAuthorization` of its own USDC to the merchant. It appears on the payment's status.
+4. **Wait for the transfer authorization.** The settlement operator takes the deposit into the smart contract, then signs an EIP-3009 `transferWithAuthorization` of its own USDC to the merchant. It appears on the payment's status.
 5. **Pay the merchant.** The client checks the transfer (recipient, amount, signature, time left), runs the merchant facilitator's own verify on it ([`src/chain.ts`](src/chain.ts)), and retries the request with it as the x402 payment. The merchant's facilitator submits the transfer, and the merchant returns the resource.
 
-Once the merchant's chain finalizes the transfer, the settlement vault releases the deposit to the settlement operator, and the payment becomes `completed`. The merchant is paid at step 5 and waits for nothing.
+Once the merchant's chain finalizes the transfer, the smart contract releases the deposit to the settlement operator, and the payment becomes `completed`. The merchant is paid at step 5 and waits for nothing.
 
 If the transfer authorization is never used, it expires at the payment's fulfillment deadline. The payment then ends `refund_available`, and the deposit can be refunded to the payer.
 

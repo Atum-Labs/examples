@@ -728,7 +728,7 @@ test('setup refuses a key file others can read, and changes nothing', async () =
   }
 });
 
-test('balance works for a stack that pins no settlement vault; setup does not', async () => {
+test('balance works for a stack that pins no escrow contract; setup does not', async () => {
   const unpinned = testWalletAdmin({ depositPins: undefined });
   const stub = await statusStub({ privy: true });
   const log = console.log;
@@ -737,7 +737,7 @@ test('balance works for a stack that pins no settlement vault; setup does not', 
     assert.equal(await unpinned.main(['balance'], stubEnv(stub)), 0);
     const env = stubEnv(stub);
     await unpinned.main(['keys'], env);
-    await assert.rejects(unpinned.main(['setup'], env), /the stack pins no settlement vault, reserver and releaser for eip155:42161/);
+    await assert.rejects(unpinned.main(['setup'], env), /the stack pins no escrow contract, reserver and releaser for eip155:42161/);
     assert.equal(stub.api.writes().length, 0);
   } finally {
     console.log = log;

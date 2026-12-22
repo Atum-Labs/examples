@@ -1,5 +1,5 @@
-// refund-admin: submit the refund of a refund_available payment of a demo wallet to the settlement vault on
-// its source chain, from a laptop. Never part of an agent's bundle: it reads a raw private key. A stack runs
+// refund-admin: submit the refund of a refund_available payment of a demo wallet to the smart contract holding
+// its deposit on its source chain, from a laptop. Never part of an agent's bundle: it reads a raw private key. A stack runs
 // main from a shell script of its own, naming its source chain in `deps.source`.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -77,7 +77,7 @@ export function parseRefundPrehash(prehash) {
   }
   const members = JSON.stringify(typed.types?.RefundWitness?.map((m) => [m.name, m.type]));
   if (members !== JSON.stringify(WITNESS_MEMBERS)) {
-    throw new Error(`the signed message is not the 11-member RefundWitness the escrow verifies: members ${shown(members)}`);
+    throw new Error(`the signed message is not the 11-member RefundWitness the smart contract verifies: members ${shown(members)}`);
   }
   const witness = {};
   for (const [name, type] of WITNESS_MEMBERS) {
@@ -97,12 +97,12 @@ export function parseRefundPrehash(prehash) {
 
 /**
  * The source chain a stack's refunds are on, from `source` ({ network, chainName, rpcSetting, defaultRpc,
- * defaultRunsDir, depositPins }): its chain id, and the settlement vault the wallet deposits into (the
+ * defaultRunsDir, depositPins }): its chain id, and the smart contract the wallet deposits into (the
  * stack's pinned escrow), the one its refunds are signed for.
  */
 export function refundChain(source) {
   const escrow = source.depositPins?.escrow;
-  if (!escrow) throw new Error(`the stack pins no settlement vault for ${source.network}`);
+  if (!escrow) throw new Error(`the stack pins no escrow contract for ${source.network}`);
   return { ...source, chainId: BigInt(source.network.split(':')[1]), escrow };
 }
 
@@ -120,7 +120,7 @@ export function witnessProblems({ domain, witness }, { paymentId, payer, chainId
     problems.push({ setting: true, text: `chainId: the refund is for chain ${domain.chainId}, expected ${chainId} (${chainName})` });
   }
   if (!sameHex(domain.verifyingContract, escrow)) {
-    problems.push({ setting: false, text: `verifyingContract: the refund is for escrow ${shown(domain.verifyingContract)}, expected ${escrow}` });
+    problems.push({ setting: false, text: `verifyingContract: the refund is for the smart contract ${shown(domain.verifyingContract)}, expected ${escrow}` });
   }
   if (!sameHex(witness.depositId, paymentId)) {
     problems.push({ setting: false, text: `depositId: the refund is for deposit ${shown(witness.depositId)}, expected the payment ${paymentId}` });
@@ -133,7 +133,7 @@ export function witnessProblems({ domain, witness }, { paymentId, payer, chainId
 
 /**
  * Why a refund signature can't go into the refund calldata, or null. Whether the releaser signed it is the
- * settlement vault's check (isValidSignatureNow, which also takes a contract's signature): the simulation
+ * smart contract's check (isValidSignatureNow, which also takes a contract's signature): the simulation
  * reverts InvalidSignature() when it didn't.
  */
 export function signatureProblem(signature) {
@@ -356,7 +356,7 @@ async function refund(cfg, { print, pollMs }) {
     return 1;
   }
   const { witness } = parsed;
-  print(`refund ${witness.amount} of token ${witness.token} to ${witness.depositor} from escrow ${cfg.escrow}, signed by releaser ${witness.releaser}`);
+  print(`refund ${witness.amount} of token ${witness.token} to ${witness.depositor} from the smart contract ${cfg.escrow}, signed by releaser ${witness.releaser}`);
 
   const { submitter } = cfg;
   const data = refundCalldata(witness, signed.signature);
@@ -374,26 +374,26 @@ async function refund(cfg, { print, pollMs }) {
       refundTx = await findRefund(rpc, cfg.paymentId, status.transactions?.deposit?.block_number, cfg.escrow);
     } catch (err) {
       if (!(err instanceof RpcError || err instanceof RpcUnavailable)) throw err;
-      print(`the escrow no longer holds the deposit, and its refund events could not be searched (${err.message}): nothing sent; look up the payment on ${eventsLink(cfg.network, cfg.escrow) ?? `the events of the escrow ${cfg.escrow}`}`);
+      print(`the smart contract no longer holds the deposit, and its refund events could not be searched (${err.message}): nothing sent; look up the payment on ${eventsLink(cfg.network, cfg.escrow) ?? `the events of the smart contract ${cfg.escrow}`}`);
       return 1;
     }
     if (refundTx) {
       print(`payment ${cfg.paymentId} is already refunded in ${link(refundTx)}: nothing sent`);
       return 0;
     }
-    print('the escrow no longer holds the deposit and no refund of it was found (released?): nothing sent, contact Atum support with the payment id');
+    print('the smart contract no longer holds the deposit and no refund of it was found (released?): nothing sent, contact Atum support with the payment id');
     return 1;
   }
   if (revert?.name === 'EnforcedPause') {
-    print('the escrow is paused: nothing sent, re-run later');
+    print('the smart contract is paused: nothing sent, re-run later');
     return 1;
   }
   if (revert) {
     const why = MISMATCH_ERRORS.has(revert.name) ? 'the signed refund does not match the deposit; ' : '';
-    print(`the escrow refuses it: ${revert.text}; nothing sent: ${why}${escalate}`);
+    print(`the smart contract refuses it: ${revert.text}; nothing sent: ${why}${escalate}`);
     return 1;
   }
-  print('the escrow accepts it (simulated)');
+  print('the smart contract accepts it (simulated)');
   if (submitter) {
     const latest = BigInt(await rpc('eth_getTransactionCount', [submitter.address, 'latest']));
     const pending = BigInt(await rpc('eth_getTransactionCount', [submitter.address, 'pending']));
@@ -529,7 +529,7 @@ async function minedOutcome({ cfg, rpc, print, call, hash, pollMs }) {
     .map((log) => ESCROW_ABI.parseLog(log))
     .find((event) => event?.name === 'Refunded' && sameHex(event.args.depositId, cfg.paymentId));
   if (!refunded) {
-    print(`the refund is mined in ${link(hash)} but carries no Refunded event of the escrow: re-run without --send to check, and contact Atum support with the payment id if it still shows refund_available`);
+    print(`the refund is mined in ${link(hash)} but carries no Refunded event of the smart contract: re-run without --send to check, and contact Atum support with the payment id if it still shows refund_available`);
     return 1;
   }
   print(`payment ${cfg.paymentId} refunded in ${link(hash)}: Refunded ${refunded.args.amount} of ${refunded.args.token} to ${refunded.args.depositor}`);

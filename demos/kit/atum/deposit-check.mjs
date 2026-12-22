@@ -39,14 +39,14 @@ export const DEPOSIT_PRIMARY_TYPE = 'PermitWitnessTransferFrom';
 const sameAddress = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
 
 /**
- * Refuses typed data that isn't a Permit2 deposit of the source token to the pinned settlement vault,
+ * Refuses typed data that isn't a Permit2 deposit of the source token to the pinned escrow contract,
  * reserver and releaser, on the signer's own chain, for at most the payment's max amount.
  * Every expected value comes from the signer's own settings, never from the typed data.
  *
  * `pins` ({ escrow, reserver, releaser }) are the deposit's parties on `network`, which the stack names
  * (its config's depositPins) rather than taking them from the gateway's /v1/defaults, where the SDK
- * gets them: the escrow is the Permit2 spender (the settlement vault), the reserver names the
- * settlement operator the vault pays, and the releaser signs the release. With any of them the
+ * gets them: the escrow is the Permit2 spender (the smart contract that holds the deposit), the reserver names the
+ * settlement operator the contract pays, and the releaser signs the release. With any of them the
  * gateway's choice, a wrong or intercepted gateway could route the deposit to itself.
  */
 export function checkDeposit({ domain, types, primaryType, message }, { network, token, maxAmount, pins }) {
@@ -58,9 +58,9 @@ export function checkDeposit({ domain, types, primaryType, message }, { network,
     throw new Error(`refusing to sign: the typed data is for ${domain.verifyingContract}, not Permit2`);
   }
   if (!pins?.escrow || !pins.reserver || !pins.releaser) {
-    throw new Error(`refusing to sign: the stack pins no settlement vault, reserver and releaser for ${network}`);
+    throw new Error(`refusing to sign: the stack pins no escrow contract, reserver and releaser for ${network}`);
   }
-  if (!sameAddress(message?.spender, pins.escrow)) throw new Error(`refusing to sign: the deposit pays ${message?.spender}, not the settlement vault ${pins.escrow}`);
+  if (!sameAddress(message?.spender, pins.escrow)) throw new Error(`refusing to sign: the deposit pays ${message?.spender}, not the escrow contract ${pins.escrow}`);
   if (!sameAddress(message.witness?.reserver, pins.reserver)) {
     throw new Error(`refusing to sign: the deposit's reserver is ${message.witness?.reserver}, not ${pins.reserver}`);
   }

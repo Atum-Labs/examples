@@ -118,7 +118,7 @@ test('the second stack refuses to sign a deposit to an escrow the gateway named,
   t.after(() => world.close());
   const { run } = shellStack(world);
   const { code, text } = await run('buy', world.merchantUrl);
-  assert.match(text, /refusing to sign: the deposit pays 0x000000000000000000000000000000000000dEaD, not the settlement vault 0x815d450F443466d52D3c1fB7a57D74D463D1E6F0/);
+  assert.match(text, /refusing to sign: the deposit pays 0x000000000000000000000000000000000000dEaD, not the escrow contract 0x815d450F443466d52D3c1fB7a57D74D463D1E6F0/);
   assert.doesNotMatch(text, /Deposit signed by/);
   assert.notEqual(code, 0);
   assert.equal(world.requests.some((r) => r.path === '/v1/payments'), false, 'nothing submitted');

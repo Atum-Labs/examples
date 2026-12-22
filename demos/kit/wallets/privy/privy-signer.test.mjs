@@ -139,11 +139,11 @@ test('sign refuses typed data for another contract than Permit2, before calling 
 
 // The SDK takes the spender from the gateway's /v1/defaults, so a wrong or intercepted gateway
 // would otherwise get a Permit2 transfer to its own address signed.
-test('sign refuses a deposit to another spender than the pinned settlement vault, before calling Privy', async () => {
+test('sign refuses a deposit to another spender than the pinned escrow contract, before calling Privy', async () => {
   const { fetch, calls } = viemPrivy();
   const prepared = await preparedFor('you', { resolvedDefaults: { source: { ...ARBITRUM_DEFAULTS, escrowContract: '0x000000000000000000000000000000000000dEaD' }, destination: { fulfillmentProxy: FULFILLMENT_PROXY_0X1FAF } } });
 
-  await assert.rejects(privySigner(opts(fetch)).sign(prepared.sender_auth.signed_messages[0]), /refusing to sign: the deposit pays 0x000000000000000000000000000000000000dEaD, not the settlement vault 0x815d450F443466d52D3c1fB7a57D74D463D1E6F0/);
+  await assert.rejects(privySigner(opts(fetch)).sign(prepared.sender_auth.signed_messages[0]), /refusing to sign: the deposit pays 0x000000000000000000000000000000000000dEaD, not the escrow contract 0x815d450F443466d52D3c1fB7a57D74D463D1E6F0/);
   assert.equal(calls.length, 0);
 });
 
@@ -172,7 +172,7 @@ test('sign refuses a deposit when the stack pins no parties for its chain, befor
   const { fetch, calls } = viemPrivy();
   const sm = await withPrehash((p) => (p.domain.chainId = '0x66eee'));
 
-  await assert.rejects(privySigner(opts(fetch, { network: 'eip155:421614', pins: undefined })).sign(sm), /refusing to sign: the stack pins no settlement vault, reserver and releaser for eip155:421614/);
+  await assert.rejects(privySigner(opts(fetch, { network: 'eip155:421614', pins: undefined })).sign(sm), /refusing to sign: the stack pins no escrow contract, reserver and releaser for eip155:421614/);
   assert.equal(calls.length, 0);
 });
 

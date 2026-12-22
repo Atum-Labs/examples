@@ -871,7 +871,7 @@ test('the wallet checks the deposit against the parties its stack pins', async (
   const other = '0x000000000000000000000000000000000000bEEF';
   const { lines } = await captured(() => pay(world.merchantUrl, { signerKind: 'privy' }, { ...cfg, depositPins: { ...PRODUCTION_DEPOSIT_PINS, escrow: other } }));
   assert.deepEqual(posted, [], 'nothing submitted');
-  assert.match(lines.join('\n'), new RegExp(`not the settlement vault ${other}`));
+  assert.match(lines.join('\n'), new RegExp(`not the escrow contract ${other}`));
 });
 
 for (const status of [401, 403]) {
