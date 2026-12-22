@@ -9,11 +9,7 @@ import path from 'node:path';
  * `paymentIds` are payments made elsewhere (in the agent), checked too, each once.
  */
 export async function refundsWaiting(runs, getStatus, paymentIds = []) {
-  const targets = new Map();
-  for (const run of runs) {
-    const paymentId = run.events.find((e) => e.event === 'payment')?.paymentId;
-    if (paymentId && !targets.has(paymentId)) targets.set(paymentId, run.dir);
-  }
+  const targets = runDirs(runs);
   for (const paymentId of paymentIds) if (!targets.has(paymentId)) targets.set(paymentId, undefined);
   const waiting = [];
   const unknown = [];
@@ -54,7 +50,17 @@ export async function statusRefunds({ runs, getStatus, paymentIds, runsDir, gate
   return { lines: [`refunds waiting: ${waiting.length} (${runs.length} runs in ${runsDir}, ${paymentIds.length} payments given)`], problems };
 }
 
-/** Where status saves a waiting refund's status, and the problem line that names it. */
+/** Each payment of `runs` and the dir of the first run that made it. */
+export function runDirs(runs) {
+  const dirs = new Map();
+  for (const run of runs) {
+    const paymentId = run.events.find((e) => e.event === 'payment')?.paymentId;
+    if (paymentId && !dirs.has(paymentId)) dirs.set(paymentId, run.dir);
+  }
+  return dirs;
+}
+
+/** Where status and refund-admin save a waiting refund's status, and the problem line that names it. */
 export function refundFile({ paymentId, dir }, runsDir) {
   const file = dir ? path.join(dir, 'refund-available.json') : path.join(runsDir, `refund-available-${paymentId}.json`);
   return { file, problem: `payment ${paymentId} is refund_available: check its refund with node refund-admin.mjs --payment ${paymentId}, then submit it with --send (status with the refund signature saved in ${file})` };

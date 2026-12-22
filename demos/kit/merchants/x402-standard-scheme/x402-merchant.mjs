@@ -140,7 +140,7 @@ export function formatReceipt({ result, answer, runDir, sentBefore = false, resu
  * A selection (what select returns) is opaque to the purchase flow: it only reads `refused` and
  * `asks`, and hands the selection back to params, preSignCheck and pay.
  */
-export function x402Merchant({ destination, maxAmount, rpcs, chain = evmChain({ network: destination.network, token: destination.token, rpcs }), fetchImpl = (...args) => fetch(...args) }) {
+export function x402Merchant({ destination, maxAmount, rpcs, chain = evmChain({ network: destination.network, chainName: destination.chainName, token: destination.token, rpcs }), fetchImpl = (...args) => fetch(...args) }) {
   const binding = x402Binding({ destination, maxAmount });
   return {
     protocol: 'x402',

@@ -9,7 +9,7 @@ import path from 'node:path';
 import { Interface, Wallet, keccak256, toUtf8Bytes } from 'ethers';
 import { skillCommand } from '../agent/skill-command.mjs';
 import { rawKeyWallet, rawKeySigner } from '../wallets/raw-key/raw-key-wallet.mjs';
-import { rpc } from '../merchants/x402-standard-scheme/x402-send.mjs';
+import { jsonRpc } from '../json-rpc.mjs';
 import { units } from '../text.mjs';
 import { stubWorld, captured, testPurchaseConfig, preparedFor, FULFILLMENT_PROXY_0X1FAF, TEST_SOURCE, PRODUCTION_DEPOSIT_PINS } from './test-support.mjs';
 
@@ -48,7 +48,7 @@ function shellStack(world, { usdcRpc = world.rpcUrl } = {}) {
     purchaseConfig,
     async walletReport(s) {
       const address = wallet.address(purchaseConfig(s));
-      const usdc = BigInt(await rpc(s.SOURCE_RPC_URL, 'eth_call', [{ to: TEST_SOURCE.token, data: erc20.encodeFunctionData('balanceOf', [address]) }, 'latest']));
+      const usdc = BigInt(await jsonRpc(s.SOURCE_RPC_URL, 'eth_call', [{ to: TEST_SOURCE.token, data: erc20.encodeFunctionData('balanceOf', [address]) }, 'latest']));
       return { heading: `wallet ${address} on ${TEST_SOURCE.chainName}`, lines: [`${TEST_SOURCE.symbol} ${units(usdc, TEST_SOURCE.decimals)}`], problems: usdc ? [] : [`the wallet holds no ${TEST_SOURCE.symbol}`] };
     },
   });

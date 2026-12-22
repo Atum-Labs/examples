@@ -9,13 +9,13 @@ import { UsageError } from '../../runs/run-record.mjs';
 import { checkDeposit } from '../../atum/deposit-check.mjs';
 
 /**
- * The payer's private key from the contents of PAYER_KEY_FILE, as 0x-prefixed hex. A malformed file
- * gets a fixed message: a parser's own error (ethers' "invalid BytesLike value ...") echoes its
- * input, and this output lands in an agent's transcript.
+ * A private key from the contents of `setting` (PAYER_KEY_FILE, or refund-admin's REFUND_SUBMITTER_KEY), as
+ * 0x-prefixed hex. A malformed key gets a fixed message naming only the setting: a parser's own error
+ * (ethers' "invalid BytesLike value ...") echoes its input, and this output lands in an agent's transcript.
  */
-export function parsePayerKey(content) {
+export function parsePayerKey(content, setting = 'PAYER_KEY_FILE') {
   const key = String(content).trim();
-  if (!/^(0x)?[0-9a-fA-F]{64}$/.test(key)) throw new Error('PAYER_KEY_FILE must hold only a 32-byte hex private key');
+  if (!/^(0x)?[0-9a-fA-F]{64}$/.test(key)) throw new Error(`${setting} must hold only a 32-byte hex private key`);
   return key.startsWith('0x') ? key : `0x${key}`;
 }
 

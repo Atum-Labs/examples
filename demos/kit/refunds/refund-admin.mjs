@@ -6,8 +6,12 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { PaymentGatewayClient } from '@atumlabs/payment-gateway-client';
-import { Interface, TypedDataEncoder, Wallet, formatEther, keccak256, recoverAddress, toQuantity } from 'ethers';
+import { Interface, Wallet, formatEther, keccak256, toQuantity } from 'ethers';
 import { httpsOrLoopback, txLink, eventsLink } from '../text.mjs';
+import { RpcError, RpcUnavailable, jsonRpc } from '../json-rpc.mjs';
+import { parsePayerKey } from '../wallets/raw-key/raw-key-wallet.mjs';
+import { UsageError, readRuns } from '../runs/run-record.mjs';
+import { refundFile, runDirs } from '../runs/refunds-waiting.mjs';
 
 /** The RefundWitness members, in the order Escrow.refund takes them. */
 const WITNESS_MEMBERS = [
@@ -88,8 +92,7 @@ export function parseRefundPrehash(prehash) {
     chainId: BigInt(typed.domain.chainId),
     verifyingContract: typed.domain.verifyingContract,
   };
-  const types = { RefundWitness: WITNESS_MEMBERS.map(([name, type]) => ({ name, type })) };
-  return { domain, witness, digest: TypedDataEncoder.hash(domain, types, witness) };
+  return { domain, witness };
 }
 
 /**
@@ -106,45 +109,36 @@ export function refundChain(source) {
 /** Two hex strings (addresses, ids) equal ignoring case; a gateway value that is not a string never is. */
 const sameHex = (a, b) => typeof a === 'string' && a.toLowerCase() === b.toLowerCase();
 
-/** What in a parsed refund disagrees with the payment the wallet admin named and the demo wallet. Empty when nothing. */
+/**
+ * What in a parsed refund disagrees with the payment the wallet admin named and the demo wallet, each as
+ * { text, setting }: `setting` when a setting of this run may be what's wrong (another stack's chain, another
+ * PAYER_ADDRESS), otherwise only the gateway can have sent it. Empty when nothing.
+ */
 export function witnessProblems({ domain, witness }, { paymentId, payer, chainId, chainName, escrow }) {
   const problems = [];
   if (domain.chainId !== chainId) {
-    problems.push(`chainId: the refund is for chain ${domain.chainId}, expected ${chainId} (${chainName})`);
+    problems.push({ setting: true, text: `chainId: the refund is for chain ${domain.chainId}, expected ${chainId} (${chainName})` });
   }
   if (!sameHex(domain.verifyingContract, escrow)) {
-    problems.push(`verifyingContract: the refund is for escrow ${shown(domain.verifyingContract)}, expected ${escrow}`);
+    problems.push({ setting: false, text: `verifyingContract: the refund is for escrow ${shown(domain.verifyingContract)}, expected ${escrow}` });
   }
   if (!sameHex(witness.depositId, paymentId)) {
-    problems.push(`depositId: the refund is for deposit ${shown(witness.depositId)}, expected the payment ${paymentId}`);
+    problems.push({ setting: false, text: `depositId: the refund is for deposit ${shown(witness.depositId)}, expected the payment ${paymentId}` });
   }
   if (!sameHex(witness.depositor, payer)) {
-    problems.push(`depositor: the refund pays ${shown(witness.depositor)}, expected the demo wallet ${payer}`);
+    problems.push({ setting: true, text: `depositor: the refund pays ${shown(witness.depositor)}, expected the demo wallet ${payer}` });
   }
   return problems;
 }
 
-/** secp256k1's n / 2: OpenZeppelin's ECDSA refuses an s above it. */
-const HALF_CURVE_ORDER = 0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0n;
-
 /**
- * Why a refund signature can't be the witness releaser's, or null. The escrow is the real check (its simulation
- * comes next); this one names the problem before any RPC call.
+ * Why a refund signature can't go into the refund calldata, or null. Whether the releaser signed it is the
+ * settlement vault's check (isValidSignatureNow, which also takes a contract's signature): the simulation
+ * reverts InvalidSignature() when it didn't.
  */
-export function signatureProblem(digest, signature, releaser) {
+export function signatureProblem(signature) {
   if (typeof signature !== 'string' || !/^0x[0-9a-fA-F]{130}$/.test(signature)) {
     return `the refund signature is not 65 bytes of 0x hex: ${shown(signature)}`;
-  }
-  const v = signature.slice(130).toLowerCase();
-  if (v !== '1b' && v !== '1c') {
-    return `the refund signature's v is 0x${v}, the escrow takes 27 or 28`;
-  }
-  if (BigInt(`0x${signature.slice(66, 130)}`) > HALF_CURVE_ORDER) {
-    return "the refund signature's s is in the upper half of the curve order, which the escrow rejects";
-  }
-  const signer = recoverAddress(digest, signature);
-  if (!sameHex(signer, releaser)) {
-    return `the refund signature is signed by ${signer}, not the witness's releaser ${releaser}`;
   }
   return null;
 }
@@ -158,15 +152,20 @@ const USAGE = 'usage: node refund-admin.mjs --payment <0x+64 hex payment id> [--
 class SetupError extends Error {}
 
 /**
- * The wallet of REFUND_SUBMITTER_KEY. The format is checked before ethers sees the key, since ethers puts a
- * malformed key in its error message; no message here carries the value.
+ * The wallet of REFUND_SUBMITTER_KEY. The format is checked by the raw-key wallet's parsePayerKey before ethers
+ * sees the key, since ethers puts a malformed key in its error message; no message here carries the value.
  */
 function submitterWallet(env) {
-  const key = env.REFUND_SUBMITTER_KEY?.trim();
-  if (!key) throw new SetupError('REFUND_SUBMITTER_KEY is not set: --send needs the key that pays the gas');
-  if (!/^(0x)?[0-9a-fA-F]{64}$/.test(key)) throw new SetupError('REFUND_SUBMITTER_KEY is not a 32-byte hex private key');
+  const raw = env.REFUND_SUBMITTER_KEY?.trim();
+  if (!raw) throw new SetupError('REFUND_SUBMITTER_KEY is not set: --send needs the key that pays the gas');
+  let key;
   try {
-    return new Wallet(key.startsWith('0x') ? key : `0x${key}`);
+    key = parsePayerKey(raw, 'REFUND_SUBMITTER_KEY');
+  } catch (err) {
+    throw new SetupError(err.message);
+  }
+  try {
+    return new Wallet(key);
   } catch {
     throw new SetupError('REFUND_SUBMITTER_KEY is not a valid private key (zero or above the curve order)');
   }
@@ -199,38 +198,6 @@ function urlSetting(env, name, fallback, { allowLocal = false, rpcFor } = {}) {
 /** A line as printed: no control or format characters (escape codes, bidi overrides) from what was read; line breaks stay. */
 export const printable = (line) => String(line).replace(/[\p{Cf}]|[^\P{Cc}\n]/gu, '');
 
-/** A JSON-RPC error answer: a revert carries its data. */
-export class RpcError extends Error {
-  constructor(method, error) {
-    super(`${method}: ${error.message}`);
-    this.code = error.code;
-    this.data = error.data;
-    // Geth-style nodes answer a revert with code 3; others only say so in the message.
-    this.isRevert = error.code === 3 || /revert/i.test(String(error.message));
-  }
-}
-
-/** No usable answer from the RPC: down, timed out, or not JSON-RPC. */
-class RpcUnavailable extends Error {}
-
-/** A JSON-RPC call to `url`. Throws RpcError on an error answer, RpcUnavailable when nothing usable came back. */
-async function jsonRpc(url, method, params) {
-  let body;
-  try {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-      signal: AbortSignal.timeout(30_000),
-    });
-    body = await res.json();
-  } catch (err) {
-    throw new RpcUnavailable(`${method}: ${err.cause?.code ?? err.name}`);
-  }
-  if (body?.error) throw new RpcError(method, body.error);
-  return body?.result;
-}
-
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '0.0.0.0']);
 
 /** What a run needs, from the arguments and the environment only. */
@@ -255,7 +222,7 @@ function runConfig(argv, env, { allowLocal, chain }) {
     rpcHost: rpcUrl.host,
     runsDir: env.PAY_X402_RUNS || chain.defaultRunsDir,
     // A dry run uses the key too when it is set: it simulates from the submitter and sees its pending transaction.
-    submitter: values.send || env.REFUND_SUBMITTER_KEY !== undefined ? submitterWallet(env) : undefined,
+    submitter: values.send || env.REFUND_SUBMITTER_KEY?.trim() ? submitterWallet(env) : undefined,
   };
 }
 
@@ -277,7 +244,11 @@ export async function main(argv = process.argv.slice(2), env = process.env, deps
       print(err.message);
       return 2;
     }
-    if (err instanceof RpcUnavailable || err instanceof RpcError) {
+    if (err instanceof RpcUnavailable) {
+      print(`nothing sent: ${err.message}`);
+      return 1;
+    }
+    if (err instanceof RpcError) {
       print(`no answer from the ${chain.chainName} RPC at ${cfg.rpcHost} (${err.message}): nothing sent, re-run`);
       return 1;
     }
@@ -285,11 +256,30 @@ export async function main(argv = process.argv.slice(2), env = process.env, deps
   }
 }
 
+/** Payment statuses that can still change (the gateway client's README), and those that can't, besides refunded. */
+const NOT_FINAL = new Set(['pending', 'finalizing', 'refunding']);
+const FINAL = new Set(['completed', 'failed']);
+
 /** The escrow's refusals of a refund signed for another deposit than the one it holds. */
 const MISMATCH_ERRORS = new Set(['InvalidWitnessValues', 'InvalidSignature', 'QuoteHashCannotBeEmpty']);
 
+/**
+ * Where wallet-admin status saves this payment's refund_available status (refundFile): in the dir of the run
+ * that made the payment, if one is here. A run record that can't be read is status's to report, not a reason
+ * to stop a refund: the status then goes in the runs dir.
+ */
+function statusFile(cfg) {
+  let dir;
+  try {
+    dir = runDirs(readRuns(cfg.runsDir)).get(cfg.paymentId);
+  } catch (err) {
+    if (!(err instanceof UsageError)) throw err;
+  }
+  return refundFile({ paymentId: cfg.paymentId, dir }, cfg.runsDir).file;
+}
+
 async function refund(cfg, { print, pollMs }) {
-  const rpc = (method, params) => jsonRpc(cfg.rpcUrl, method, params);
+  const rpc = (method, params) => jsonRpc(cfg.rpcUrl, method, params, { chainName: cfg.chainName, rpcSetting: cfg.rpcSetting });
   const link = (hash) => txLink(cfg.network, hash) ?? hash;
   const chainId = BigInt(await rpc('eth_chainId', []));
   if (chainId !== cfg.chainId) {
@@ -318,13 +308,21 @@ async function refund(cfg, { print, pollMs }) {
     print(`payment ${cfg.paymentId} is refunded: ${/^0x[0-9a-fA-F]{64}$/.test(tx ?? '') ? link(tx) : 'the refund transaction is not known yet'}`);
     return 0;
   }
+  if (NOT_FINAL.has(status.status)) {
+    print(`payment ${cfg.paymentId} is ${status.status}, not final yet: no refund to submit now; re-run later`);
+    return 1;
+  }
+  if (FINAL.has(status.status)) {
+    print(`payment ${cfg.paymentId} is ${status.status}, which is final: there is no refund to submit`);
+    return 1;
+  }
   if (status.status !== 'refund_available') {
     const word = /^[a-z_]{1,40}$/.test(status.status ?? '') ? status.status : shown(status.status);
     print(`payment ${cfg.paymentId} is ${word}: no refund to submit`);
     return 1;
   }
-  const saved = path.join(cfg.runsDir, `refund-${cfg.paymentId}.json`);
-  mkdirSync(cfg.runsDir, { recursive: true });
+  const saved = statusFile(cfg);
+  mkdirSync(path.dirname(saved), { recursive: true });
   writeFileSync(saved, `${JSON.stringify(status, null, 2)}\n`);
   print(`payment ${cfg.paymentId} is refund_available, status saved in ${saved}`);
 
@@ -333,24 +331,28 @@ async function refund(cfg, { print, pollMs }) {
     print('the gateway sent no refund signature with it: nothing sent, re-run later');
     return 1;
   }
+  const escalate = `contact Atum support with the payment id, this output and ${saved}`;
   let parsed;
   try {
     parsed = parseRefundPrehash(signed.message_prehash);
   } catch (err) {
-    print(`nothing sent: the refund's signed message can't be read: ${err.message}`);
-    return 2;
+    print(`nothing sent: the refund's signed message can't be read: ${err.message}; ${escalate}`);
+    return 1;
   }
   const problems = witnessProblems(parsed, cfg);
-  if (problems.length) {
-    for (const problem of problems) print(`problem: ${problem}`);
-    print(`nothing sent: the refund is not for this payment of the demo wallet on ${cfg.chainName}`);
+  for (const problem of problems) print(`problem: ${problem.text}`);
+  if (problems.some((problem) => problem.setting)) {
+    print(`nothing sent: the refund is not for this payment of the demo wallet on ${cfg.chainName}: check PAYER_ADDRESS and that this is the stack the payment was made from`);
     return 2;
   }
-  const escalate = `contact Atum support with the payment id, this output and ${saved}`;
-  const badSignature = signatureProblem(parsed.digest, signed.signature, parsed.witness.releaser);
+  if (problems.length) {
+    print(`nothing sent: the gateway's refund is not for this payment; ${escalate}`);
+    return 1;
+  }
+  const badSignature = signatureProblem(signed.signature);
   if (badSignature) {
     print(`problem: ${badSignature}`);
-    print(`nothing sent: the refund signature is not valid for this witness; ${escalate}`);
+    print(`nothing sent: the refund signature can't be submitted; ${escalate}`);
     return 1;
   }
   const { witness } = parsed;
@@ -482,6 +484,18 @@ async function submit({ cfg, rpc, print, submitter, call, pollMs }) {
     print('the node already has it');
   }
 
+  // From here the refund is out: whatever goes wrong, the wallet admin must check before sending again.
+  try {
+    return await minedOutcome({ cfg, rpc, print, call, hash, pollMs });
+  } catch (err) {
+    print(`the refund may be out: ${link(hash)} (${err.message}); re-run without --send to check before sending again`);
+    return 1;
+  }
+}
+
+/** Waits for the broadcast refund's receipt and says how it ended. Returns the exit code. */
+async function minedOutcome({ cfg, rpc, print, call, hash, pollMs }) {
+  const link = (txHash) => txLink(cfg.network, txHash) ?? txHash;
   let receipt;
   try {
     for (let i = 0; i < RECEIPT_POLLS && !receipt; i += 1) {

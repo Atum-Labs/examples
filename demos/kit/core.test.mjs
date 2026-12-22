@@ -392,6 +392,14 @@ test('parsePayerKey refuses a malformed key file without echoing its content', (
   }
 });
 
+test('parsePayerKey names the setting it is given, for a key held in an environment variable', () => {
+  const key = keccak256(toUtf8Bytes('demo leak test key'));
+  assert.throws(() => parsePayerKey(`${key}00`, 'REFUND_SUBMITTER_KEY'), (err) => {
+    assert.equal(err.message, 'REFUND_SUBMITTER_KEY must hold only a 32-byte hex private key');
+    return true;
+  });
+});
+
 test('parsePayerKey accepts a bare hex key, with or without 0x and a trailing newline', () => {
   const key = keccak256(toUtf8Bytes('demo good key'));
   assert.equal(parsePayerKey(`${key}\n`), key);

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { openRun } from '../../runs/run-record.mjs';
 import { sendAuthorization, readOnlyVerifier as verifierOn, preSendVerify } from './x402-send.mjs';
-import { buildPayment } from './x402-merchant.mjs';
+import { buildPayment, x402Merchant } from './x402-merchant.mjs';
 import { sentBefore, SENDING_EVENT } from '../../runs/run-rules.mjs';
 import { saved402, baseEntry, authorizationFor, testSettler, redirectingMerchant } from '../../test/test-support.mjs';
 
@@ -245,6 +245,28 @@ async function payloadFor() {
   return { entry, payload: (await buildPayment(paymentRequired, entry, fa)).payload };
 }
 const named = (name, message = name, options) => Object.assign(new Error(message, options), { name });
+
+test('the merchant chain reads name the chain and the last RPC tried when every RPC answers an error page', async () => {
+  const { createServer } = await import('node:http');
+  const hits = [];
+  const servers = await Promise.all([0, 1].map(async (i) => {
+    const server = createServer((req, res) => { hits.push(i); res.writeHead(502, { 'content-type': 'text/html' }).end('<html>502 Bad Gateway</html>'); });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    return server;
+  }));
+  try {
+    const [, last] = servers.map((s) => `127.0.0.1:${s.address().port}`);
+    const destination = { network: 'eip155:8453', chainName: 'Base', token: BASE_USDC_LOWER, label: 'USDC on Base', decimals: 6 };
+    const merchant = x402Merchant({ destination, maxAmount: 1_000_000n, rpcs: servers.map((s) => `http://127.0.0.1:${s.address().port}/secret-api-key`) });
+    await assert.rejects(merchant.select({}), (err) => {
+      assert.equal(err.message, `the Base RPC at ${last} answered eth_call with HTTP 502: re-run`);
+      return true;
+    });
+    assert.deepEqual(hits, [0, 1]);
+  } finally {
+    for (const s of servers) s.close();
+  }
+});
 
 test('readOnlyVerifier throws when the RPC is unreachable, instead of answering invalid', async () => {
   const { entry, payload } = await payloadFor();
