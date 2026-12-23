@@ -35,12 +35,13 @@ test("reports the payout as soon as it is finalizing, then waits for completed",
 });
 
 test("stops on refund_available, names the payment, and says not to pay again", async () => {
-  const s = statuses("pending", "refund_available", "completed");
+  const s = statuses("pending", "refund_available", "refunded");
   await assert.rejects(
     () => collectPayment(s.fetchStatus, FAST),
     (err: Error) => {
       assert.match(err.message, new RegExp(`payment ${PAYMENT_ID} is refund_available`));
       assert.match(err.message, /Do not pay again while it is refund_available/);
+      assert.match(err.message, /ends refunded, never completed/);
       assert.match(err.message, new RegExp(`npx payment-status ${PAYMENT_ID}`));
       assert.doesNotMatch(err.message, /NEW request id/, "a payment waiting on its refund is not spent");
       return true;

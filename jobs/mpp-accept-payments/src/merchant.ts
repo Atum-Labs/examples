@@ -334,8 +334,9 @@ function withSettlementLog(submitter: PaymentSubmitter): PaymentSubmitter {
             `goods again needs a NEW purchase id`,
         );
       } else if (result.status === "refunding" || result.status === "refund_available") {
-        // Not delivered, but not final either: a late delivery can still complete it, so the
-        // payer must not pay for the same goods under a new purchase id yet.
+        // Not delivered, but not final either: the deposit is still in escrow (refunding can still
+        // complete; refund_available ends refunded), so the payer must not pay for the same goods
+        // under a new purchase id yet.
         console.log(`⏳  → 402: payment ${result.payment_id} ${result.status} — not delivered; its deposit is still in escrow`);
       } else {
         console.log(`⏳  → 402: still settling (payment ${result.payment_id})`);

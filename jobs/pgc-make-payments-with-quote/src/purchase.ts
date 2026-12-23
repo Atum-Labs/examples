@@ -113,13 +113,14 @@ function settleOrThrow<T extends PaymentSnapshot>(snapshot: T): PaymentOutcome<T
   switch (status) {
     case "completed":
       return { status, snapshot };
-    // Not delivered, and the deposit is still in escrow: the refund waits on the payer, and a
-    // late delivery can still complete the payment, so paying again risks paying twice.
+    // Not delivered, and the deposit is still in escrow: the refund waits on the payer, so
+    // waiting longer does not help. The payment ends refunded, never completed.
     case "refund_available":
       throw new Error(
         `payment ${payment} is refund_available: nothing was delivered and the deposit is still ` +
-          `in escrow. Do not pay again while it is refund_available — a late delivery can still ` +
-          `complete it. To return the funds, read its refund_signature with ` +
+          `in escrow until the refund lands; the payment then ends refunded, never completed. ` +
+          `Do not pay again while it is refund_available. To return the funds, read its ` +
+          `refund_signature with ` +
           `\`npx payment-status ${payment}\` and submit it to the source chain's escrow`,
       );
     case "failed":

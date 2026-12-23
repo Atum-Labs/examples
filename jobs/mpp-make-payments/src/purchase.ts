@@ -168,14 +168,14 @@ export async function payPurchase(
 
     paymentId = problem.paymentId ?? paymentId;
     // The refund waits on this payer: nobody else submits it, so re-attempting does not help.
-    // It is not spent either — a late delivery can still complete it — so paying again under a
-    // new purchase id could pay twice.
+    // Its deposit stays in escrow until the refund lands, so the goods are paid for again under a
+    // new purchase id only after that.
     if (problem.state === "refund_available") {
       throw new Error(
         `payment ${paymentId ?? "(unidentified)"} is refund_available: nothing was delivered and ` +
-          `the deposit is still in escrow. Do not pay for these goods under a new purchase id ` +
-          `while it is refund_available — a late delivery can still complete it, and re-running ` +
-          `this purchase under the same identifier collects that. To return the funds, read its ` +
+          `the deposit is still in escrow until the refund lands; the payment then ends refunded, ` +
+          `never completed. Do not pay for these goods under a new purchase id while it is ` +
+          `refund_available. To return the funds, read its ` +
           `refund_signature from GET /v1/payments/${paymentId ?? "{paymentId}"}/status on the ` +
           `gateway and submit it to the source chain's escrow.`,
       );

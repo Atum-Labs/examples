@@ -300,8 +300,8 @@ test("real mode stops the payer on a refusal whose request must change, and says
 });
 
 test("real mode stops the payer on a payment waiting on its refund, and says how to return the deposit", async () => {
-  // Nobody but the payer submits this refund, so re-attempting cannot change it; and a late
-  // delivery can still complete the payment, so the payer must not pay again under a new id.
+  // Nobody but the payer submits this refund, so re-attempting cannot change it; and the deposit
+  // is still in escrow until it lands, so the payer must not pay again under a new id.
   const refundAvailable: GatewayAnswer = {
     status: 200,
     body: { payment_id: PAYMENT_ID, status: "refund_available" },

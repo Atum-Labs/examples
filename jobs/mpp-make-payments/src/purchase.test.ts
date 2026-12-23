@@ -243,8 +243,8 @@ test("names each re-attempt's reason from the answer that attempt got", async (t
 });
 
 // refund_available waits on the payer: nobody else submits the refund, so re-attempting cannot
-// change it. The payer is told how to get the deposit back, and not to pay again, since a late
-// delivery can still complete the payment.
+// change it. The payer is told how to get the deposit back, and not to pay again while the
+// deposit is still in escrow.
 test("stops on refund_available and says how to return the deposit", async () => {
   let attempts = 0;
 
@@ -265,6 +265,7 @@ test("stops on refund_available and says how to return the deposit", async () =>
           assert.match(err.message, /payment pay_refund is refund_available/);
           assert.match(err.message, /refund_signature from GET \/v1\/payments\/pay_refund\/status/);
           assert.match(err.message, /Do not pay for these goods under a new purchase id/);
+          assert.match(err.message, /ends refunded, never completed/);
           assert.doesNotMatch(err.message, /still settling/);
           return true;
         },

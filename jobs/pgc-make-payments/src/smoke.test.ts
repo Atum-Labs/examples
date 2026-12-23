@@ -208,8 +208,8 @@ for (const session of [false, true]) {
   });
 }
 
-// A payment waiting on its refund is not final: a late delivery can still complete it. The
-// payer must be told not to pay again, and how to reach the refund, by the payment's id.
+// A payment waiting on its refund is not final: it ends refunded once the payer submits the
+// refund. The payer must be told not to pay again, and how to reach the refund, by the payment's id.
 test("a payment waiting on its refund names the payment and says not to pay again", async () => {
   const result = await runClient({
     ...STUB_ENV,
