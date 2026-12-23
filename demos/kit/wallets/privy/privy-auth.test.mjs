@@ -2,7 +2,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createPublicKey, generateKeyPairSync, verify } from 'node:crypto';
-import { authorizationKey, authorizationSignature, canonicalJson, newAuthorizationKey, publicKeyOf, signaturePayload } from './privy-auth.mjs';
+import { mkdtempSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { authorizationKey, authorizationSignature, canonicalJson, ensureKeyFile, newAuthorizationKey, publicKeyOf, signaturePayload } from './privy-auth.mjs';
 
 // RFC 8785 section 3.2.2's example.
 test('canonicalJson writes numbers, strings and literals as RFC 8785 does', () => {
@@ -76,4 +79,20 @@ test('a key that is not P-256, or not a key, is refused', () => {
   const k1 = generateKeyPairSync('ec', { namedCurve: 'secp256k1' }).privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64');
   assert.throws(() => authorizationKey(`wallet-auth:${k1}`), /not a P-256 key/);
   assert.throws(() => authorizationKey('wallet-auth:not-a-key'), /not a base64 PKCS8 private key/);
+});
+
+test('ensureKeyFile makes only the one key, readable by its owner only, and afterwards reads it back without replacing it', () => {
+  const dir = path.join(mkdtempSync(path.join(tmpdir(), 'privy-auth-')), 'keys');
+  const made = ensureKeyFile(dir, 'agent');
+  assert.equal(made.made, true);
+  assert.deepEqual(readdirSync(dir), ['agent.key']);
+  assert.equal(statSync(dir).mode & 0o777, 0o700);
+  assert.equal(statSync(made.file).mode & 0o777, 0o600);
+  const text = readFileSync(made.file, 'utf8');
+  assert.equal(made.publicKey, publicKeyOf(authorizationKey(text)));
+
+  const kept = ensureKeyFile(dir, 'agent');
+  assert.equal(kept.made, false);
+  assert.equal(kept.publicKey, made.publicKey);
+  assert.equal(readFileSync(made.file, 'utf8'), text);
 });

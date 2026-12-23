@@ -246,9 +246,10 @@ const LIMIT = 25_000;
 /**
  * The install messages for the skill `name` with `settings` as its config.json. `read(file)` reads a file of
  * the demo's folder; `entry` is the command the skill runs (its imports are followed and flattened);
- * `settingsProblems` and `secrets` are what configFile refuses.
+ * `settingsProblems` and `secrets` are what configFile refuses; `installCommands` are the skill's commands the
+ * install runs before balance (each an argument string, as `node <entry> <args>`).
  */
-export function bundle(settings, { name, entry, settingsProblems, secrets = [], hosts = [], read, dir = skillDirFor(name), uploads = UPLOADS, limit = LIMIT }) {
+export function bundle(settings, { name, entry, settingsProblems, secrets = [], hosts = [], installCommands = [], read, dir = skillDirFor(name), uploads = UPLOADS, limit = LIMIT }) {
   const files = { ...productionManifest(read('package.json'), read('package-lock.json')), '.npmrc': read('.npmrc'), 'SKILL.md': read('SKILL.md'), 'skill.yaml': skillYaml(read('SKILL.md')), 'config.json': configFile(settings, { settingsProblems, secrets, skillDir: dir }) };
   Object.assign(files, flatModules(importClosure(entry, read), read));
   // Checks the installed files against this bundle's sums before npm or the skill runs: a failed or
@@ -260,6 +261,7 @@ export function bundle(settings, { name, entry, settingsProblems, secrets = [], 
     `printf '%s  SHA256SUMS\\n' ${createHash('sha256').update(sums).digest('hex')} | sum -c -`,
     'sum -c SHA256SUMS',
     'npm ci --omit=dev --ignore-scripts',
+    ...installCommands.map((args) => `node ${entry} ${args}`),
     `node ${entry} balance`,
   ].join('\n');
   // Muse asks the user to approve each host on its first request. A request made inside the install

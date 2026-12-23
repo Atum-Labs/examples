@@ -4,5 +4,6 @@
   "PAYER_ADDRESS": "0xYourPrivyWalletAddress",
   "PRIVY_APP_ID": "your-privy-app-id",
   "PRIVY_WALLET_ID": "your-privy-wallet-id",
-  "PAY_X402_RUNS": "/home/hatch/workspace/atum-pay-runs"
+  "PAY_X402_RUNS": "/home/hatch/workspace/atum-pay-runs",
+  "PRIVY_KEYS_DIR": "/home/hatch/workspace/atum-pay-keys"
 }

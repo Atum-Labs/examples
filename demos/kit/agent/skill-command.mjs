@@ -101,6 +101,8 @@ export function runDirProblem(dir, runsDir) {
  *   purchaseConfig(settings, env, command)  the purchase flow's cfg (atum/purchase.mjs)
  *   walletReport(settings)        async { heading, lines, problems }: the wallet as balance shows it
  *   hosts(settings)               optional: the hosts the skill reaches, named when a request doesn't get through
+ *   extraCommands                 optional: { name: async (settings, out) => exit code }, commands of the stack's own
+ *                                 (the install's, say), run once the settings are checked; each prints its own next: line
  */
 export function skillCommand(stack) {
   /**
@@ -191,6 +193,17 @@ export function skillCommand(stack) {
       return 2;
     }
 
+    const extra = stack.extraCommands && Object.hasOwn(stack.extraCommands, command) ? stack.extraCommands[command] : undefined;
+    if (extra) {
+      try {
+        return await extra(settings, out);
+      } catch (err) {
+        out(cleanLine(err.message, 600));
+        out(stepLine('fix-setup'));
+        return 2;
+      }
+    }
+
     let result;
     try {
       const cfg = { ...stack.purchaseConfig(settings, env, command), resumeCommand: stack.resumeCommand };
@@ -199,7 +212,7 @@ export function skillCommand(stack) {
       else if (command === 'status') return await status(target, cfg, out);
       else if (command === 'balance') return await balance(settings, out);
       else {
-        out(`usage: ${stack.command} balance | preview <url> | buy <url> | resume <run-dir> | status <run-dir>`);
+        out(`usage: ${stack.command} ${['balance', 'preview <url>', 'buy <url>', 'resume <run-dir>', 'status <run-dir>', ...Object.keys(stack.extraCommands ?? {})].join(' | ')}`);
         out(stepLine('fix-setup'));
         return 2;
       }

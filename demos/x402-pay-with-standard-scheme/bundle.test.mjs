@@ -172,7 +172,7 @@ function fakeTools() {
 
 // The finish message runs npm and the skill: only over the files this bundle checked, never over a
 // failed or skipped install, and with no package's install scripts.
-test('the finish message checks the files against this bundle before npm runs, then installs without scripts', () => {
+test('the finish message checks the files against this bundle before npm runs, installs without scripts, then makes the agent\'s key', () => {
   const dir = path.join(mkdtempSync(path.join(tmpdir(), 'bundle-')), 'atum-pay');
   const { parts, finishScript } = bundle(SETTINGS, { read, dir, limit: 8000 });
   install(parts, dir);
@@ -180,8 +180,7 @@ test('the finish message checks the files against this bundle before npm runs, t
   const env = { ...process.env, PATH: `${tools.bin}:${process.env.PATH}` };
   execFileSync('bash', ['-c', finishScript], { env, stdio: 'pipe' });
   const ran = readFileSync(tools.ran, 'utf8');
-  assert.match(ran, /^npm ci --omit=dev --ignore-scripts/m);
-  assert.match(ran, /^node atum-pay\.mjs balance/m);
+  assert.equal(ran, 'npm ci --omit=dev --ignore-scripts\nnode atum-pay.mjs agent-key\nnode atum-pay.mjs balance\n');
 
   writeFileSync(tools.ran, '');
   writeFileSync(path.join(dir, 'purchase.mjs'), `${read('../kit/atum/purchase.mjs')}// changed\n`);
@@ -207,6 +206,7 @@ const SETTINGS = {
   PRIVY_APP_ID: 'app-id',
   PRIVY_WALLET_ID: 'wallet-id',
   PAY_X402_RUNS: '/home/hatch/workspace/atum-pay-runs',
+  PRIVY_KEYS_DIR: '/home/hatch/workspace/atum-pay-keys',
 };
 
 test('config.json is built from the settings, refusing what atum-pay would refuse', () => {
@@ -216,6 +216,10 @@ test('config.json is built from the settings, refusing what atum-pay would refus
   assert.throws(() => configFile({ ...SETTINGS, PRIVY_AUTHORIZATION: 'Basic abc' }), /PRIVY_AUTHORIZATION/);
   // Checked against where the skill is installed in the sandbox, not where bundle runs.
   assert.throws(() => configFile({ ...SETTINGS, PAY_X402_RUNS: `${SKILL_DIR}/runs` }), /PAY_X402_RUNS/);
+  // The agent's key outlives a re-install, which replaces the skill folder.
+  assert.throws(() => configFile({ ...SETTINGS, PRIVY_KEYS_DIR: undefined }), /PRIVY_KEYS_DIR/);
+  assert.throws(() => configFile({ ...SETTINGS, PRIVY_KEYS_DIR: 'keys' }), /PRIVY_KEYS_DIR/);
+  assert.throws(() => configFile({ ...SETTINGS, PRIVY_KEYS_DIR: `${SKILL_DIR}/keys` }), /PRIVY_KEYS_DIR/);
   assert.throws(() => configFile({ ...SETTINGS, GATEWAY_URL: 'http://gateway.example' }), /GATEWAY_URL/);
   assert.throws(() => configFile({ ...SETTINGS, PRIVY_WALLET_ID: undefined }), /PRIVY_WALLET_ID/);
 });
@@ -232,7 +236,7 @@ test('the bundle ships the skill, its config and its modules in messages Muse ha
   for (const part of parts) assert.ok(part.message.length <= 25_000, `${part.message.length}`);
   assert.match(parts[0].message, /\/home\/hatch\/workspace\/custom-skills\/atum-pay/);
   assert.match(finish, /npm ci --omit=dev --ignore-scripts/);
-  assert.match(finish, /node atum-pay\.mjs balance/);
+  assert.match(finish, /^node atum-pay\.mjs agent-key\nnode atum-pay\.mjs balance$/m);
 });
 
 // A finish message from another bundle (or one pasted before its parts) must not run over what is installed.
@@ -266,7 +270,7 @@ test('the shipped package files are the tested lockfile cut to its production pa
 });
 
 // The single message the wallet admin sends with the archive attached: the install, then the finish steps.
-test('the upload message installs the attached archive, then checks it and runs npm and balance', () => {
+test('the upload message installs the attached archive, then checks it and runs npm, agent-key and balance', () => {
   const root = mkdtempSync(path.join(tmpdir(), 'bundle-'));
   const uploads = path.join(root, 'uploads');
   mkdirSync(uploads);
@@ -281,8 +285,7 @@ test('the upload message installs the attached archive, then checks it and runs 
   execFileSync('bash', ['-c', script], { env: { ...process.env, PATH: `${tools.bin}:${process.env.PATH}` }, stdio: 'pipe' });
   assert.equal(readFileSync(path.join(dir, 'config.json'), 'utf8'), configFile(SETTINGS));
   const ran = readFileSync(tools.ran, 'utf8');
-  assert.match(ran, /^npm ci --omit=dev --ignore-scripts/m);
-  assert.match(ran, /^node atum-pay\.mjs balance/m);
+  assert.equal(ran, 'npm ci --omit=dev --ignore-scripts\nnode atum-pay.mjs agent-key\nnode atum-pay.mjs balance\n');
 });
 
 // Muse registers a custom skill from the skill.yaml in its folder and puts the description in every chat's

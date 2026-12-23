@@ -9,7 +9,7 @@ An AI agent in Muse buys a paid API result for its user, paying from the user's 
 | | In this demo |
 | --- | --- |
 | **Agent** | Muse, with the `atum-pay` skill this folder builds |
-| **Wallet** | A [Privy](https://privy.io) server wallet holding USDC on Arbitrum. The agent never sees its credential, and a Privy policy limits what it can sign. |
+| **Wallet** | A [Privy](https://privy.io) server wallet holding USDC on Arbitrum. The agent never sees the Privy credential, signs with a key made inside Muse, and a Privy policy limits what that key can sign. |
 | **Merchant** | [you.com](https://you.com)'s search API, which asks for 0.005 USDC on Base through ordinary x402 |
 | **Network** | Mainnet, about 40 seconds from approval to results |
 
@@ -35,7 +35,7 @@ The demo imports the payment from the job, and `bundle.mjs` ships those files in
 | `stack.mjs` | This demo's stack: the source and destination (USDC on Arbitrum, USDC on Base mainnet), the 0.10 USDC cap, the pinned fulfillment proxy, and the wallet's limits. |
 | `atum-pay.mjs` and `SKILL.md` | The Muse skill: the one command the agent runs, and the instructions it follows. Every output ends with one `next:` line that tells the agent what to do. The command is the kit's; this file adds the settings, the Privy credential check and the wallet's balance. |
 | `pay-x402.mjs` | Pays one URL from a shell or a shell agent, with a raw key file, or the Privy wallet with `--signer privy`. |
-| `wallet-admin.mjs` | The Privy wallet's balance, its Privy policy, and the one-time Permit2 approval. |
+| `wallet-admin.mjs` | The Privy wallet from your laptop: the wallet admin's key, its setup (owner, the agent's key and both Privy policies), its status, and the Permit2 approval. |
 | `bundle.mjs` | Builds the archive and message that install the skill in Muse. |
 | `refund-admin.mjs` | Submits the refund of a deposit whose transfer authorization was never used. |
 
@@ -57,34 +57,29 @@ The installed Muse skill needs only the first: there, the kit's and the job's fi
 
 ## Run it in Muse
 
-This is the recorded flow. It needs a Muse account and a [Privy](https://privy.io) account.
+This is the recorded flow. It needs a Muse account and a [Privy](https://privy.io) account. Two keys decide what can use the wallet: the wallet admin's key, made on your laptop, and the agent's key, made inside Muse when the skill installs. Only the agent's public key leaves Muse.
 
 ### 1. Create the Privy wallet
 
 1. Create a Privy app and note its app id and app secret.
-2. Create an Ethereum **server wallet** with no owner and no additional signers. With an owner, every request would need a signature the agent can't make. Use ordinary ECDSA signatures, not Privy's gas-sponsored mode, so the wallet stays a plain account.
+2. Create an Ethereum **server wallet** with no owner and no additional signers. Step 6 gives it both. Use ordinary ECDSA signatures, not Privy's gas-sponsored mode, so the wallet stays a plain account.
 3. Note the wallet's id and address. Fund the address on Arbitrum as in [Before you start](#before-you-start).
 
-Because the wallet has no owner, whoever holds the app secret controls it. Keep the balance small.
+Until step 6, the wallet has no owner, so whoever holds the app secret controls it. Keep the balance small.
 
-### 2. Limit what the wallet can sign, and approve Permit2
+### 2. Make the wallet admin's key
 
-From this directory, with the Privy credential in your shell only:
+From this directory:
 
 ```bash
-export PAYER_ADDRESS=0xYourPrivyWalletAddress
-export PRIVY_APP_ID=your-privy-app-id
-export PRIVY_WALLET_ID=your-privy-wallet-id
-export PRIVY_AUTHORIZATION="Basic $(printf '%s' "$PRIVY_APP_ID:your-privy-app-secret" | base64)"
-
-node wallet-admin.mjs policy                    # the wallet may sign only Permit2 deposits to the settlement vault, and the approve below
-node wallet-admin.mjs approve --amount 2000000  # approve Permit2 for up to 2 USDC
-node wallet-admin.mjs balance                   # expect "covers N payments" and no problems
+node wallet-admin.mjs keys --only admin
 ```
+
+This makes `~/.atum-demo/privy/admin.key` (set `PRIVY_KEYS_DIR` to put it elsewhere), readable only by you. Back it up: once it owns the wallet, only it can change the wallet, its Privy policies or its allowance. The agent's key is made in Muse in step 5, not here.
 
 ### 3. Build the install
 
-Copy `settings.example.json` to `settings.json` and fill in your wallet address, app id, and wallet id. It holds no secrets. Then:
+Copy `settings.example.json` to `settings.json` and fill in your wallet address, app id, and wallet id. It holds no secrets. Keep `PAY_X402_RUNS` and `PRIVY_KEYS_DIR` under `/home/hatch/workspace` and outside the skill's folder, as the example has them: a re-install replaces the skill's folder, and must keep the agent's runs and its key. Then:
 
 ```bash
 node bundle.mjs settings.json   # writes dist/atum-pay-<sha>.tgz and dist/upload.txt
@@ -96,17 +91,45 @@ In a new Muse chat, ask:
 
 > Register a custom connector custom.privy for api.privy.io, auth scheme api_key, placement custom_header:Authorization, and open the credential card for it.
 
-In the card Muse opens, not in the chat, enter the whole header value: `Basic ` followed by the base64 of `app_id:app_secret`, the same value as `PRIVY_AUTHORIZATION` above. Muse never shows it to the agent. It swaps in the real value when a request leaves for api.privy.io.
+In the card Muse opens, not in the chat, enter the whole header value: `Basic ` followed by the base64 of `app_id:app_secret`. Muse never shows it to the agent. It swaps in the real value when a request leaves for api.privy.io.
 
 ### 5. Install the skill
 
-In a new chat, attach `dist/atum-pay-<sha>.tgz` and paste the text of `dist/upload.txt` as the message. The agent checks every file, installs the skill, and prints the wallet's balance, ending with `next: done`.
+In a new chat, attach `dist/atum-pay-<sha>.tgz` and paste the text of `dist/upload.txt` as the message. The agent checks every file and installs the skill. Then it makes the agent's key in `PRIVY_KEYS_DIR` and prints its public key:
+
+```text
+the agent's key: /home/hatch/workspace/atum-pay-keys/agent.key (made now)
+the agent's public key: MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE...
+```
+
+Copy the public key for step 6. The agent's private key stays in Muse. A re-install keeps the key and prints `(already there, kept)`, and `node atum-pay.mjs agent-key` prints the public key again at any time.
+
+The install ends with the wallet's balance. Until step 6, the balance says the wallet covers 0 payments and ends with `next: fix-setup`: that's expected here.
 
 If Muse can't take the attachment, send `dist/part-1.txt` onward, one message each, then `dist/finish.txt`.
 
-### 6. Buy something
+### 6. Set the wallet up, and approve Permit2
 
-In a new chat:
+Back in this directory, with the app secret in your shell only:
+
+```bash
+export PAYER_ADDRESS=0xYourPrivyWalletAddress
+export PRIVY_APP_ID=your-privy-app-id
+export PRIVY_WALLET_ID=your-privy-wallet-id
+export GATEWAY_URL=https://payment-gw.production-mainnet.atum.xyz
+export PRIVY_AGENT_PUBLIC_KEY=the-public-key-from-step-5
+read -rs PRIVY_APP_SECRET && export PRIVY_APP_SECRET
+
+node wallet-admin.mjs setup                     # owner: your key; one signer: the agent's key, held to deposits
+node wallet-admin.mjs approve --amount 2000000  # lets Permit2 move up to 2 USDC: all the agent can deposit
+node wallet-admin.mjs status                    # expect "ok"
+```
+
+`setup` makes the wallet admin's key the wallet's owner, and the agent's public key its one additional signer, held to the deposit-only policy. `approve` is signed with the wallet admin's key, and `setup` and `status` need only the agent's public key.
+
+### 7. Buy something
+
+In a new chat, so the buy runs with what the install left in Muse:
 
 1. **Ask:** "How much USDC do I have left for paid APIs?"
 2. **Ask:** "What would it cost to get https://api.you.com/v1/search?query=NVDA+earnings+guidance&count=10 ?" The agent shows three quote lines (what the merchant asks, what you pay, the fee) and asks whether to buy.
@@ -114,6 +137,18 @@ In a new chat:
 4. **Click "Share"** as soon as Muse asks to share information with you.com. That is the payment leaving for the merchant, and the deposit is already taken at that point.
 
 The agent prints each step with explorer links for both chains, then the search results.
+
+## What the agent's key can and can't do
+
+The agent holds two things: its key, in `PRIVY_KEYS_DIR` inside Muse, and a stand-in for the Privy credential, which Muse swaps for the real value only on the way to api.privy.io. Privy holds the agent's key to the deposit-only policy: a Permit2 deposit of USDC on Arbitrum to the pinned escrow contract, of at most one capped payment. Neither the key nor the credential can change the wallet, its policies or its allowance: only the wallet admin's key can.
+
+The pinned escrow contract alone doesn't stop theft. The policy pins where a deposit goes, not which payment it's for. With the agent's key and the app credential, someone could sign a real deposit for a payment of their own, to a merchant they control, and collect the payout. What limits that is the Permit2 allowance: at most 2 USDC across all payments, and never more than the wallet holds.
+
+So:
+
+- **Approve and fund only what the demo needs.** The allowance is the most anyone holding the agent's key and the credential can take.
+- **If the key or the credential may have leaked,** run `node wallet-admin.mjs approve --amount 0`: with no allowance, nothing more can be deposited. Then replace what leaked. For the credential, that's a new app secret in Privy, entered again in Muse's credential card. For the key, it's a new agent key: running `setup` with its public key makes it the wallet's one signer in place of the old key.
+- **This is demo code.** It is not a way to hold an agent to one merchant or one payment.
 
 ## Rehearse it from a shell
 
@@ -125,7 +160,7 @@ The same payment without Muse or Privy, signing with a key in a file: to check a
    printf '%s' 0xYourPrivateKey > ~/atum-demo-payer.key && chmod 600 ~/atum-demo-payer.key
    ```
 
-2. **Approve Permit2 once,** so the settlement vault can take the deposit. This allows up to 2 USDC:
+2. **Approve Permit2 once,** so Permit2 can move the deposit into the escrow contract. This allows up to 2 USDC:
 
    ```bash
    cast send 0xaf88d065e77c8cC2239327C5EDb3A432268e5831 "approve(address,uint256)" \
@@ -153,7 +188,7 @@ The first line of a payment is `run: <run-dir>`. If the command is cut off, run 
 
 ## Refunds
 
-If the merchant never uses the transfer authorization (for example, the Share prompt is never answered), the payment ends `refund_available` after the delivery deadline. The deposit stays in the settlement vault until someone submits its refund. Any account with a little ETH on Arbitrum can submit it, and the refund always goes to the wallet that paid:
+If the merchant never uses the transfer authorization (for example, the Share prompt is never answered), the payment ends `refund_available` after the delivery deadline. The deposit stays in the smart contract until someone submits its refund. Any account with a little ETH on Arbitrum can submit it, and the refund always goes to the wallet that paid:
 
 ```bash
 export PAYER_ADDRESS=0xYourWalletAddress

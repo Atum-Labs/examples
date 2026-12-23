@@ -19,7 +19,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 /** The install of the atum-pay skill with `settings` as its config.json; `opts` as the kit's bundle takes them. */
 export function bundle(settings, opts) {
-  return museBundle(settings, { name: 'atum-pay', entry: 'atum-pay.mjs', settingsProblems, secrets: ['PRIVY_AUTHORIZATION'], hosts: hosts(settings), ...opts });
+  return museBundle(settings, { name: 'atum-pay', entry: 'atum-pay.mjs', settingsProblems, secrets: ['PRIVY_AUTHORIZATION'], hosts: hosts(settings), installCommands: ['agent-key'], ...opts });
 }
 
 // import.meta.url has its symlinks resolved and process.argv[1] doesn't: compare the real paths.

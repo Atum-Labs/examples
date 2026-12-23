@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { STEPS, COMMANDS } from './atum-pay.mjs';
+import { main as walletAdmin } from './wallet-admin.mjs';
 
 const skill = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'SKILL.md'), 'utf8');
 
@@ -13,10 +14,24 @@ test('SKILL.md says what to do for every step atum-pay can print', () => {
 });
 
 test('every command SKILL.md shows is one atum-pay runs, and nothing else is run', () => {
-  const shown = [...skill.matchAll(/node atum-pay\.mjs (\w+)/g)].map(([, c]) => c);
+  const shown = [...skill.matchAll(/node atum-pay\.mjs ([\w-]+)/g)].map(([, c]) => c);
   assert.ok(shown.length > 0);
   for (const command of shown) assert.ok(COMMANDS.includes(command), command);
   assert.doesNotMatch(skill, /pay-x402\.mjs|wallet-admin\.mjs|npx |--new-purchase|--signer/);
+});
+
+// The README's setup is run as written: a command or option it shows that the script lacks stops the setup halfway.
+test('every wallet-admin and atum-pay command the README shows is one the script runs, with options it takes', async () => {
+  const readme = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'README.md'), 'utf8');
+  const usage = await walletAdmin(['no-such-command'], { PAYER_ADDRESS: '0x85A0bcaA77C855A0F48f0c589642F35062A47F85' }).then(() => '', (err) => err.message);
+  const forms = Object.fromEntries(usage.replace(/^usage: /, '').split(' | ').map((form) => [form.replace(/^wallet-admin /, '').split(' ')[0], form]));
+  const shown = [...readme.matchAll(/node wallet-admin\.mjs (\w+)((?: --[\w-]+)*)/g)];
+  assert.ok(shown.length > 0);
+  for (const [line, command, options] of shown) {
+    assert.ok(forms[command], `${line}: no wallet-admin ${command}`);
+    for (const option of options.trim().split(' ').filter(Boolean)) assert.ok(forms[command].includes(option), `${line}: ${command} takes no ${option}`);
+  }
+  for (const [, command] of readme.matchAll(/node atum-pay\.mjs ([\w-]+)/g)) assert.ok(COMMANDS.includes(command), command);
 });
 
 // Values that come from deployment config go stale and read as promises.

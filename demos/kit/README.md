@@ -50,12 +50,14 @@ Privy holds the wallet's private key. Two authorization keys, which `wallet-admi
 - **The wallet admin's key** (`admin.key`) owns the wallet and both of its Privy policies. Privy takes a change to any of them only with this key's signature, and `approve` is signed with it. Back it up: without it, the wallet can't be changed again.
 - **The agent's key** (`agent.key`) is the wallet's one additional signer. Privy holds it to the deposit-only policy: a Permit2 deposit of the stack's token to the pinned escrow contract, of at most one payment.
 
+An agent that runs on another machine makes its own key there with `wallet-admin keys --only agent`, so its private key never leaves that machine. The wallet admin then makes only theirs, with `--only admin`, and sets `PRIVY_AGENT_PUBLIC_KEY` to the public key the agent printed: `setup` and `status` take the agent's key from it instead of `agent.key`, and `approve` reads only `admin.key`.
+
 The agent carries its key and the app credential. Together they can sign only what the deposit-only policy allows, and neither can change the wallet, its policies or its allowance. `wallet-admin setup` puts this in place, and `wallet-admin status` checks it.
 
 What this limits, and what it doesn't:
 
 - **The allowance is the agent's budget.** The agent can deposit at most the Permit2 allowance the wallet admin approves, in total across payments. Approve only what the demo needs. `approve --amount` sets the allowance to that amount, so `approve --amount 0` revokes it, for example if the agent's key may have leaked.
-- **The policy pins where a deposit goes, not which payment it's for.** The signer checks each deposit against its payment before it signs, but a compromised agent holding its key could sign a deposit to the escrow contract for another payment, within the allowance.
+- **The policy pins where a deposit goes, not which payment it's for.** The signer checks each deposit against its payment before it signs, but anyone holding the agent's key and the app credential can skip the signer: they could sign a real deposit to the escrow contract for a payment of their own, to a merchant they control, and collect the payout. The pinned escrow contract alone doesn't stop that. The allowance does: it bounds what they can take.
 
 The setup is Privy's. Another wallet adapter brings its own way to hold the agent to deposits, such as a person approving each one (`quoteWindowSeconds`).
 

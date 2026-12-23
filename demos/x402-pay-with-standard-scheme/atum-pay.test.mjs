@@ -2,14 +2,15 @@
 // outcome ends with one `next:` line, and nothing it refuses reaches the network.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, readdirSync, mkdirSync, readFileSync, chmodSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readdirSync, mkdirSync, readFileSync, chmodSync, existsSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Wallet, keccak256, toUtf8Bytes } from 'ethers';
 import { main, envProblems, stepLine } from './atum-pay.mjs';
-import { stubWorld, captured } from '../kit/test/test-support.mjs';
+import { stubWorld, captured, TEST_KEYS_DIR } from '../kit/test/test-support.mjs';
 import { claimRun } from '../kit/runs/run-record.mjs';
+import { authorizationKey, publicKeyOf } from '../kit/wallets/privy/privy-auth.mjs';
 
 const SKILL_DIR = path.dirname(fileURLToPath(import.meta.url));
 
@@ -58,6 +59,7 @@ function writeConfig(overrides = {}) {
     PRIVY_APP_ID: 'app-id',
     PRIVY_WALLET_ID: 'wallet-id',
     PAY_X402_RUNS: path.join(dir, 'runs'),
+    PRIVY_KEYS_DIR: TEST_KEYS_DIR,
     BASE_RPC_URLS: 'http://127.0.0.1:9',
     ARBITRUM_RPC_URL: 'http://127.0.0.1:9',
     ...overrides,
@@ -78,6 +80,9 @@ test('a config.json value missing or ill-formed is refused before any call, nami
     [{ PAY_X402_RUNS: 'runs' }, 'PAY_X402_RUNS'],
     [{ PAY_X402_RUNS: path.join(SKILL_DIR, 'runs') }, 'PAY_X402_RUNS'],
     [{ PAY_X402_RUNS: SKILL_DIR }, 'PAY_X402_RUNS'],
+    [{ PRIVY_KEYS_DIR: undefined }, 'PRIVY_KEYS_DIR'],
+    [{ PRIVY_KEYS_DIR: 'keys' }, 'PRIVY_KEYS_DIR'],
+    [{ PRIVY_KEYS_DIR: path.join(SKILL_DIR, 'keys') }, 'PRIVY_KEYS_DIR'],
     [{ GATEWAY_URL: undefined }, 'GATEWAY_URL'],
     [{ GATEWAY_URL: 'http://gateway.example' }, 'GATEWAY_URL'],
     [{ GATEWAY_URL: 'not a url' }, 'GATEWAY_URL'],
@@ -133,6 +138,7 @@ test('an environment value that differs from config.json is refused, one key at 
     PRIVY_WALLET_ID: 'other-wallet',
     PRIVY_API_URL: 'http://127.0.0.1:5',
     PAYER_KEY_FILE: '/tmp/key',
+    PRIVY_KEYS_DIR: '/tmp/other-keys',
     // The client package reads these on the signing path.
     _PR_LD_SIGNING_CONTEXTS_DIR: '/nonexistent',
     _LD_SIGNING_CONTEXTS_DIR: '/nonexistent',
@@ -321,6 +327,68 @@ test('balance reads the wallet through the configured RPC and points at every pu
   assert.match(text, new RegExp(`unfinished: ${cutOff.dir}`));
   assert.doesNotMatch(text, new RegExp(done.dir));
   assert.equal(last, `next: status ${cutOff.dir}`);
+});
+
+// The install makes the agent's key in the sandbox: only its public key leaves, for the wallet admin's setup.
+// A re-install runs agent-key again and must keep the key Privy already knows.
+test('agent-key makes only the agent\'s key, in PRIVY_KEYS_DIR, prints only its public key, and keeps it when run again', async (t) => {
+  const calls = noNetwork(t);
+  const keysDir = path.join(mkdtempSync(path.join(tmpdir(), 'atum-pay-keys-')), 'keys');
+  const { configPath } = writeConfig({ PRIVY_KEYS_DIR: keysDir });
+  const file = path.join(keysDir, 'agent.key');
+
+  const first = await run(['agent-key'], { env: {}, configPath });
+  assert.equal(first.code, 0, first.lines.join('\n'));
+  assert.deepEqual(readdirSync(keysDir), ['agent.key'], 'no admin.key in the sandbox');
+  assert.equal(statSync(keysDir).mode & 0o777, 0o700);
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  const key = readFileSync(file, 'utf8');
+  const publicKey = publicKeyOf(authorizationKey(key));
+  assert.deepEqual(first.lines, [
+    `the agent's key: ${file} (made now)`,
+    `the agent's public key: ${publicKey}`,
+    "give the wallet admin only the agent's public key: wallet-admin setup takes it as PRIVY_AGENT_PUBLIC_KEY",
+    'next: done',
+  ]);
+  assert.ok(!first.lines.join('\n').includes(key.trim().replace('wallet-auth:', '')), 'the private key was printed');
+
+  const again = await run(['agent-key'], { env: {}, configPath });
+  assert.equal(again.code, 0);
+  assert.equal(readFileSync(file, 'utf8'), key, 'the key Privy knows is kept');
+  assert.equal(again.lines[0], `the agent's key: ${file} (already there, kept)`);
+  assert.equal(again.lines[1], `the agent's public key: ${publicKey}`);
+  assert.deepEqual(calls, []);
+});
+
+test('agent-key refuses a key file others can read, and says fix the setup', async (t) => {
+  noNetwork(t);
+  const keysDir = path.join(mkdtempSync(path.join(tmpdir(), 'atum-pay-keys-')), 'keys');
+  const { configPath } = writeConfig({ PRIVY_KEYS_DIR: keysDir });
+  await run(['agent-key'], { env: {}, configPath });
+  chmodSync(path.join(keysDir, 'agent.key'), 0o644);
+  const { code, lines, last } = await run(['agent-key'], { env: {}, configPath });
+  assert.equal(code, 2);
+  assert.match(lines.join('\n'), /agent\.key can be read by others: chmod 600 /);
+  assert.equal(last, 'next: fix-setup');
+});
+
+test('balance shows the agent\'s public key, and without the key says to make it and fix the setup', async (t) => {
+  const world = await stubWorld();
+  t.after(() => world.close());
+  const keysDir = path.join(mkdtempSync(path.join(tmpdir(), 'atum-pay-keys-')), 'keys');
+  const { configPath } = writeConfig({ ARBITRUM_RPC_URL: world.rpcUrl, PRIVY_KEYS_DIR: keysDir });
+
+  const missing = await run(['balance'], { env: {}, configPath });
+  assert.ok(missing.lines.includes(`problem: there is no agent key (${path.join(keysDir, 'agent.key')}): run node atum-pay.mjs agent-key, then give the wallet admin only the agent's public key: wallet-admin setup takes it as PRIVY_AGENT_PUBLIC_KEY`), missing.lines.join('\n'));
+  assert.equal(missing.last, 'next: fix-setup');
+  assert.equal(existsSync(keysDir), false, 'balance makes no key');
+
+  await run(['agent-key'], { env: {}, configPath });
+  const publicKey = publicKeyOf(authorizationKey(readFileSync(path.join(keysDir, 'agent.key'), 'utf8')));
+  const { code, lines, last } = await run(['balance'], { env: {}, configPath });
+  assert.equal(code, 0, lines.join('\n'));
+  assert.ok(lines.includes(`the agent's public key: ${publicKey}`), lines.join('\n'));
+  assert.equal(last, 'next: done');
 });
 
 // The chat can replay old output; the log is what each invocation really ended with.

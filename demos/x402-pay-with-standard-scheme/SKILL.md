@@ -31,8 +31,13 @@ be in flight, so never buy again. If its output has a `run: <run-dir>` line, run
 
 ## Setup
 
-The install messages already wrote config.json; never edit it. Two things stay with you and the user:
+The install messages already wrote config.json; never edit it. Three things stay with you and the user:
 
+- The agent's key, which the install made in the keys dir config.json names, outside this folder, and
+  keeps across re-installs. It signs every payment, and its private key never leaves this sandbox: never
+  read, print, copy or move its file. Only its public key goes to the wallet admin, who sets the wallet
+  up with it. `node atum-pay.mjs agent-key` prints the public key again, and makes a key only when there
+  is none.
 - The Privy credential, in your credential store, never in chat: connector `custom.privy`, key
   `access_token`, sent as the `Authorization` header to api.privy.io, holding the whole value
   `Basic <base64 of app_id:app_secret>`. The user enters that value. Each buy uses a fresh surrogate
@@ -48,6 +53,7 @@ The install messages already wrote config.json; never edit it. Two things stay w
     node atum-pay.mjs buy <url>            pays the merchant and prints the merchant's response
     node atum-pay.mjs resume <run-dir>     continues a purchase that was cut off; never pays twice
     node atum-pay.mjs status <run-dir>     where a purchase stands
+    node atum-pay.mjs agent-key            the agent's public key, for the wallet admin; makes the key only when there is none
 
 ## Buying
 

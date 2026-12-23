@@ -10,6 +10,7 @@ const ARBITRUM_USDC = TEST_SOURCE.token;
 import { chmodSync, mkdtempSync, readFileSync, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { authorizationKey, createKeyFiles, newAuthorizationKey, publicKeyOf, readKeyFiles } from './privy-auth.mjs';
 import { tmpdir } from 'node:os';
+import { generateKeyPairSync } from 'node:crypto';
 import path from 'node:path';
 import { Interface } from 'ethers';
 import { createServer } from 'node:http';
@@ -859,4 +860,151 @@ test('keys never replaces a key, and writes nothing when either is there', async
   await assert.rejects(runMain(['keys'], onlyAgent), /refusing to replace .*agent\.key: a key Privy already knows can't be made again/);
   assert.equal(existsSync(keyFile(onlyAgent, 'admin.key')), false);
   assert.equal(readFileSync(keyFile(onlyAgent, 'agent.key'), 'utf8'), 'kept\n');
+});
+
+// An agent that runs elsewhere (Muse) makes its own key there, and the wallet admin's laptop makes only its own.
+for (const [role, other] of [['agent', 'admin'], ['admin', 'agent']]) {
+  test(`keys --only ${role} makes only ${role}.key, only its owner can read it, and prints only its public key`, async () => {
+    const env = keysEnv();
+    const { code, printed } = await runMain(['keys', '--only', role], env);
+    assert.equal(code, 0);
+    assert.equal(existsSync(keyFile(env, `${other}.key`)), false);
+    assert.equal(statSync(env.PRIVY_KEYS_DIR).mode & 0o777, 0o700);
+    assert.equal(statSync(keyFile(env, `${role}.key`)).mode & 0o777, 0o600);
+    const text = readFileSync(keyFile(env, `${role}.key`), 'utf8');
+    const publicKey = publicKeyOf(authorizationKey(text));
+    assert.ok(!printed.join('\n').includes(text.trim().replace('wallet-auth:', '')), 'the private key was printed');
+    const who = role === 'admin' ? "the wallet admin's key" : "the agent's key";
+    assert.equal(printed[0], `${who}: ${keyFile(env, `${role}.key`)} (public key ${publicKey})`);
+    assert.equal(printed.length, 2, printed.join('\n'));
+    if (role === 'agent') assert.equal(printed[1], 'give the wallet admin only that public key: setup and status take it as PRIVY_AGENT_PUBLIC_KEY');
+  });
+}
+
+test('keys --only agent never replaces agent.key, and leaves admin.key alone either way', async () => {
+  const env = keysEnv();
+  await runMain(['keys', '--only', 'admin'], env);
+  const admin = readFileSync(keyFile(env, 'admin.key'), 'utf8');
+  await runMain(['keys', '--only', 'agent'], env);
+  const agent = readFileSync(keyFile(env, 'agent.key'), 'utf8');
+  await assert.rejects(runMain(['keys', '--only', 'agent'], env), /^Error: refusing to replace .*agent\.key: /);
+  assert.equal(readFileSync(keyFile(env, 'agent.key'), 'utf8'), agent);
+  assert.equal(readFileSync(keyFile(env, 'admin.key'), 'utf8'), admin);
+});
+
+// The agent made its key where it runs (Muse): the laptop has only admin.key, and the agent's public key as a setting.
+async function agentElsewhere(stub, over = {}) {
+  const agentEnv = keysEnv();
+  const made = await runMain(['keys', '--only', 'agent'], agentEnv);
+  const publicKey = made.printed[0].match(/\(public key (\S+)\)$/)[1];
+  const env = stubEnv(stub, { GATEWAY_URL: stub.url, PRIVY_AGENT_PUBLIC_KEY: publicKey, ...over });
+  await runMain(['keys', '--only', 'admin'], env);
+  return { env, agentEnv, publicKey };
+}
+const signerKeys = (stub) => stub.api.state.wallets['wallet-1'].additional_signers.map((s) => stub.api.state.quorums[s.signer_id].authorization_keys.map((k) => k.public_key));
+
+test('setup and status take the agent\'s public key from PRIVY_AGENT_PUBLIC_KEY, with no agent.key on the laptop', async () => {
+  const stub = await statusStub({ privy: true });
+  try {
+    const { env, publicKey } = await agentElsewhere(stub);
+    env.PRIVY_AGENT_PUBLIC_KEY = ` ${publicKey}\n`;
+    const { code, printed } = await runMain(['setup'], env);
+    assert.equal(code, 0);
+    assert.match(printed[0], /^the Privy wallet is set up: owned by the wallet admin's key/);
+    assert.deepEqual(signerKeys(stub), [[publicKey]]);
+    assert.equal(existsSync(keyFile(env, 'agent.key')), false);
+
+    const status = await runMain(['status'], env);
+    assert.equal(status.printed.at(-1), 'ok', status.printed.join('\n'));
+    assert.equal(status.code, 0);
+  } finally {
+    stub.close();
+  }
+});
+
+test('PRIVY_AGENT_PUBLIC_KEY wins over an agent.key on the laptop', async () => {
+  const stub = await statusStub({ privy: true });
+  try {
+    const other = newAuthorizationKey().publicKey;
+    const { env } = await setUpThroughMain(stub, { PRIVY_AGENT_PUBLIC_KEY: other });
+    assert.ok(existsSync(keyFile(env, 'agent.key')));
+    assert.deepEqual(signerKeys(stub), [[other]]);
+  } finally {
+    stub.close();
+  }
+});
+
+test('status names PRIVY_AGENT_PUBLIC_KEY when the wallet\'s signer is another key', async () => {
+  const stub = await statusStub({ privy: true });
+  try {
+    const { env } = await agentElsewhere(stub);
+    await runMain(['setup'], env);
+    const { code, printed } = await runMain(['status'], { ...env, PRIVY_AGENT_PUBLIC_KEY: newAuthorizationKey().publicKey });
+    assert.ok(printed.some((line) => /^problem: the Privy wallet's additional signer \S+ is not the agent's key \(PRIVY_AGENT_PUBLIC_KEY\) alone: /.test(line)), printed.join('\n'));
+    assert.equal(code, 1);
+  } finally {
+    stub.close();
+  }
+});
+
+test('setup refuses a PRIVY_AGENT_PUBLIC_KEY that is not a P-256 public key, never echoes it, and changes nothing', async () => {
+  const stub = await statusStub({ privy: true });
+  try {
+    const { env, agentEnv } = await agentElsewhere(stub);
+    const privateKey = readFileSync(keyFile(agentEnv, 'agent.key'), 'utf8');
+    const k1 = generateKeyPairSync('ec', { namedCurve: 'secp256k1' }).publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+    for (const [given, said] of [
+      [privateKey, /^Error: PRIVY_AGENT_PUBLIC_KEY: it is not a base64 SPKI public key, as wallet-admin keys prints it$/],
+      ['not a key', /^Error: PRIVY_AGENT_PUBLIC_KEY: it is not a base64 SPKI public key, as wallet-admin keys prints it$/],
+      [k1, /^Error: PRIVY_AGENT_PUBLIC_KEY: it is not a P-256 key$/],
+    ]) {
+      await assert.rejects(runMain(['setup'], { ...env, PRIVY_AGENT_PUBLIC_KEY: given }), said);
+    }
+    assert.equal(stub.api.writes().length, 0);
+  } finally {
+    stub.close();
+  }
+});
+
+// A leaked agent key is replaced: setup with the new public key makes it the wallet's one signer.
+test('setup with a new agent public key replaces the old agent key as the wallet\'s one signer', async () => {
+  const stub = await statusStub({ privy: true });
+  try {
+    const { env, publicKey: old } = await agentElsewhere(stub);
+    await runMain(['setup'], env);
+    const next = newAuthorizationKey().publicKey;
+    const rotated = { ...env, PRIVY_AGENT_PUBLIC_KEY: next };
+    assert.equal((await runMain(['status'], rotated)).code, 1);
+
+    const { code, printed } = await runMain(['setup'], rotated);
+    assert.equal(code, 0);
+    assert.match(printed[0], /^the Privy wallet is set up: /);
+    assert.deepEqual(signerKeys(stub), [[next]]);
+    assert.ok(!signerKeys(stub).flat().includes(old));
+    const status = await runMain(['status'], rotated);
+    assert.equal(status.printed.at(-1), 'ok', status.printed.join('\n'));
+  } finally {
+    stub.close();
+  }
+});
+
+test('approve needs only admin.key on the laptop', async () => {
+  const stub = await statusStub({ privy: true, allowance: 0n });
+  try {
+    const { env } = await agentElsewhere(stub);
+    await runMain(['setup'], env);
+    const { printed } = await runMain(['approve', '--amount', '1000000'], { ...env, PRIVY_AGENT_PUBLIC_KEY: undefined });
+    assert.match(printed[0], /^approve sent: /);
+    assert.deepEqual(stub.api.rpcs.map((c) => c.signer), [stub.api.state.wallets['wallet-1'].owner_id]);
+  } finally {
+    stub.close();
+  }
+});
+
+test('keys --only takes admin or agent, and --only goes with keys only, writing nothing', async () => {
+  const env = keysEnv();
+  await assert.rejects(runMain(['keys', '--only', 'both'], env), /^Error: keys --only takes admin or agent$/);
+  await assert.rejects(runMain(['keys', '--only', 'toString'], env), /^Error: keys --only takes admin or agent$/);
+  await assert.rejects(runMain(['balance', '--only', 'agent'], env), /^Error: --only goes with keys only$/);
+  assert.equal(existsSync(env.PRIVY_KEYS_DIR), false);
 });

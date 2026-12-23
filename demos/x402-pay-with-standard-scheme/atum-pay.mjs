@@ -9,25 +9,29 @@
 //   node atum-pay.mjs buy <url>            pay the merchant (needs PRIVY_AUTHORIZATION)
 //   node atum-pay.mjs resume <run-dir>     continue a purchase that was cut off; never pays twice
 //   node atum-pay.mjs status <run-dir>     where a purchase stands
+//   node atum-pay.mjs agent-key            makes the agent's key in PRIVY_KEYS_DIR if there is none (the install
+//                                          runs it), and prints its public key for the wallet admin; never replaces it
 //
 // Demo code: built for the agent payment demo, not a supported client.
-import { realpathSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { getAddress } from 'ethers';
-import { skillCommand, stepLine, STEPS, COMMANDS, runDirProblem } from '../kit/agent/skill-command.mjs';
+import { skillCommand, stepLine, STEPS, COMMANDS as KIT_COMMANDS, runDirProblem } from '../kit/agent/skill-command.mjs';
 import { httpsOrLoopback } from '../kit/text.mjs';
 import { privyWallet } from '../kit/wallets/privy/privy-wallet.mjs';
+import { KEY_FILES, ensureKeyFile, readKeyFile } from '../kit/wallets/privy/privy-auth.mjs';
 import { FULFILLMENT_PROXY, SOURCE, DESTINATION, purchaseConfig, walletAdmin } from './stack.mjs';
 
-export { stepLine, STEPS, COMMANDS, runDirProblem, httpsOrLoopback, FULFILLMENT_PROXY };
+export { stepLine, STEPS, runDirProblem, httpsOrLoopback, FULFILLMENT_PROXY };
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 /**
  * What is wrong with config.json's settings, empty when nothing is. Everything atum-pay needs from
  * config.json is checked here, before any call: a value that failed later would surface mid-purchase
- * as a step that loops. `skillDir` is where the skill is installed; the runs dir must be outside it.
+ * as a step that loops. `skillDir` is where the skill is installed; the runs dir and the keys dir must be
+ * outside it, so a re-install keeps them.
  */
 export function settingsProblems(settings, { skillDir = HERE } = {}) {
   if (settings === null || typeof settings !== 'object' || Array.isArray(settings)) return ['config.json must hold an object of settings'];
@@ -58,9 +62,11 @@ export function settingsProblems(settings, { skillDir = HERE } = {}) {
   for (const key of ['PRIVY_APP_ID', 'PRIVY_WALLET_ID']) {
     if (typeof settings[key] !== 'string' || !settings[key]) problems.push(`${key} in config.json is not set`);
   }
-  const runs = String(settings.PAY_X402_RUNS ?? '');
-  if (!path.isAbsolute(runs) || !path.relative(skillDir, runs).startsWith('..')) {
-    problems.push(`PAY_X402_RUNS in config.json must be an absolute path outside ${skillDir}, not ${runs || 'unset'}`);
+  for (const key of ['PAY_X402_RUNS', 'PRIVY_KEYS_DIR']) {
+    const dir = String(settings[key] ?? '');
+    if (!path.isAbsolute(dir) || !path.relative(skillDir, dir).startsWith('..')) {
+      problems.push(`${key} in config.json must be an absolute path outside ${skillDir}, not ${dir || 'unset'}`);
+    }
   }
   return problems;
 }
@@ -80,7 +86,7 @@ export function hosts(settings) {
 // fills from config.json alone.
 const CONFIG_KEYS = [
   'GATEWAY_URL', 'FULFILLMENT_PROXY', 'PAYER_ADDRESS', 'PAY_X402_RUNS', 'BASE_RPC_URLS', 'ARBITRUM_RPC_URL',
-  'SOURCE_ASSET', 'SOURCE_LABEL', 'PRIVY_APP_ID', 'PRIVY_WALLET_ID', 'PRIVY_API_URL', 'PAYER_KEY_FILE',
+  'SOURCE_ASSET', 'SOURCE_LABEL', 'PRIVY_APP_ID', 'PRIVY_WALLET_ID', 'PRIVY_API_URL', 'PAYER_KEY_FILE', 'PRIVY_KEYS_DIR',
 ];
 // The keys the client package reads from the environment on the signing path.
 const NEVER_SET = ['_PR_LD_SIGNING_CONTEXTS_DIR', '_LD_SIGNING_CONTEXTS_DIR', '_LD_DATA_INTEGRITY_CONTEXTS_DIR'];
@@ -107,6 +113,36 @@ export function surrogateProblem(value) {
   return undefined;
 }
 
+const GIVE_PUBLIC_KEY = "give the wallet admin only the agent's public key: wallet-admin setup takes it as PRIVY_AGENT_PUBLIC_KEY";
+
+/**
+ * agent-key: the agent's key in PRIVY_KEYS_DIR, made here in the agent's sandbox so its private key never
+ * leaves it. A key already there is kept: Privy knows it, and a new one would need setup again.
+ */
+function agentKey(settings, out) {
+  const agent = ensureKeyFile(settings.PRIVY_KEYS_DIR, 'agent');
+  out(`the agent's key: ${agent.file} (${agent.made ? 'made now' : 'already there, kept'})`);
+  out(`the agent's public key: ${agent.publicKey}`);
+  out(GIVE_PUBLIC_KEY);
+  out(stepLine('done'));
+  return 0;
+}
+
+/** The agent's public key as balance shows it, or the problem when there is no key to sign with. */
+function agentKeyReport(settings) {
+  const file = path.join(settings.PRIVY_KEYS_DIR, KEY_FILES.agent);
+  if (!existsSync(file)) return { problems: [`there is no agent key (${file}): run node atum-pay.mjs agent-key, then ${GIVE_PUBLIC_KEY}`] };
+  try {
+    return { lines: [`the agent's public key: ${readKeyFile(file).publicKey}`] };
+  } catch (err) {
+    return { problems: [err.message] };
+  }
+}
+
+const EXTRA_COMMANDS = { 'agent-key': async (settings, out) => agentKey(settings, out) };
+/** Every command atum-pay runs: the kit's, and agent-key. */
+export const COMMANDS = [...KIT_COMMANDS, ...Object.keys(EXTRA_COMMANDS)];
+
 export const { main } = skillCommand({
   name: 'atum-pay',
   command: 'node atum-pay.mjs',
@@ -124,8 +160,11 @@ export const { main } = skillCommand({
   async walletReport(settings) {
     const rpcUrl = settings.ARBITRUM_RPC_URL ?? SOURCE.defaultRpc;
     const wallet = await walletAdmin.readWallet((method, params) => walletAdmin.jsonRpc(rpcUrl, method, params), settings.PAYER_ADDRESS);
-    return { heading: `wallet ${settings.PAYER_ADDRESS} on ${SOURCE.chainName}`, ...walletAdmin.walletReport(wallet) };
+    const report = walletAdmin.walletReport(wallet);
+    const key = agentKeyReport(settings);
+    return { heading: `wallet ${settings.PAYER_ADDRESS} on ${SOURCE.chainName}`, lines: [...report.lines, ...(key.lines ?? [])], problems: [...report.problems, ...(key.problems ?? [])] };
   },
+  extraCommands: EXTRA_COMMANDS,
 });
 
 // import.meta.url has its symlinks resolved and process.argv[1] doesn't: compare the real paths.
