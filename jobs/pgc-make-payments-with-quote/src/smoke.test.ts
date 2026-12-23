@@ -293,6 +293,7 @@ test("resuming under REQUEST_ID follows the awarded quote's payment and signs no
 for (const [name, options, exitCode, expected] of [
   ["still settling: the re-run waits for it", { pendingAttempts: 2 }, 0, /still settling — waiting[\s\S]*Status: completed/],
   ["failed: the re-run says to start a new id", { settleAs: "failed" }, 1, /failed and nothing was delivered\..*NEW request id/],
+  ["refunded: the re-run says to start a new id", { settleAs: "refunded" }, 1, /refunded: the deposit was returned \(.*\)\..*NEW request id/],
   ["unreadable: the re-run says it is not lost", { failedStatusReads: 1 }, 1, /status could not be read \(.*\)\. It is not lost/],
 ] as const) {
   test(`resuming an awarded payment that is ${name}`, async () => {

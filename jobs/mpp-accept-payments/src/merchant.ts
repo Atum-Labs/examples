@@ -337,7 +337,8 @@ function withSettlementLog(submitter: PaymentSubmitter): PaymentSubmitter {
         // Not delivered, but not final either: the deposit is still in escrow (refunding can still
         // complete; refund_available ends refunded), so the payer must not pay for the same goods
         // under a new purchase id yet.
-        console.log(`⏳  → 402: payment ${result.payment_id} ${result.status} — not delivered; its deposit is still in escrow`);
+        const notDelivered = result.status === "refund_available" ? "not delivered in time" : "not delivered";
+        console.log(`⏳  → 402: payment ${result.payment_id} ${result.status} — ${notDelivered}; its deposit is still in escrow`);
       } else {
         console.log(`⏳  → 402: still settling (payment ${result.payment_id})`);
       }

@@ -233,7 +233,8 @@ test("when no settlement operator delivers, nothing is sent to the merchant and 
   const { exitCode, output } = await runClient({ STUB_NEVER_AUTHORIZE: "true" });
   assert.equal(exitCode, 3, output);
   assert.match(output, /No transfer authorization: the payment is refund_available/, output);
-  assert.match(output, /The deposit can be refunded/, output);
+  assert.match(output, /No settlement operator delivered in time\. The deposit can be refunded/, output);
+  assert.match(output, /Don't pay again until the refund has landed/, output);
   assert.doesNotMatch(output, /Sending the transfer authorization/, output);
 });
 

@@ -39,9 +39,10 @@ test("stops on refund_available, names the payment, and says not to pay again", 
   await assert.rejects(
     () => collectPayment(s.fetchStatus, FAST),
     (err: Error) => {
-      assert.match(err.message, new RegExp(`payment ${PAYMENT_ID} is refund_available`));
-      assert.match(err.message, /Do not pay again while it is refund_available/);
-      assert.match(err.message, /ends refunded, never completed/);
+      assert.match(err.message, new RegExp(`payment ${PAYMENT_ID} is refund_available: it was not delivered in time`));
+      assert.match(err.message, /Do not pay again until the refund has landed: the deposit stays in escrow/);
+      assert.match(err.message, /ends refunded, never completed, even if a late delivery reaches the recipient/);
+      assert.doesNotMatch(err.message, /nothing was delivered/, "a late delivery can still reach the recipient");
       assert.match(err.message, new RegExp(`npx payment-status ${PAYMENT_ID}`));
       assert.doesNotMatch(err.message, /NEW request id/, "a payment waiting on its refund is not spent");
       return true;
@@ -56,12 +57,20 @@ test("answers a payment already waiting on its refund without waiting", async ()
   assert.equal(s.checks(), 1);
 });
 
-for (const terminal of ["failed", "refunded"]) {
+for (const [terminal, ended] of [
+  ["failed", "failed and nothing was delivered"],
+  // A late delivery may have reached the recipient after the refund was authorized.
+  ["refunded", "refunded: the deposit was returned \\(if the settler delivered after the refund was authorized, the recipient may have been paid as well\\)"],
+]) {
   test(`treats ${terminal} as terminal: the request id is spent, a new one can pay`, async () => {
     const s = statuses("pending", terminal);
     await assert.rejects(
       () => collectPayment(s.fetchStatus, FAST),
-      new RegExp(`payment ${PAYMENT_ID} ${terminal} and nothing was delivered.*NEW request id`, "s"),
+      (err: Error) => {
+        assert.match(err.message, new RegExp(`payment ${PAYMENT_ID} ${ended}.*NEW request id`, "s"));
+        if (terminal === "refunded") assert.doesNotMatch(err.message, /nothing was delivered/);
+        return true;
+      },
     );
   });
 }

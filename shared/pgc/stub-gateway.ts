@@ -117,7 +117,7 @@ const STUB_TRANSACTIONS = {
 
 // completed carries its transactions; failed carries an error instead — mirrors the real
 // gateway, where a failed payment never reaches fulfillment. A refunded payment or one waiting
-// on its refund was not delivered either, so it lists only the deposit.
+// on its refund lists only the deposit: the stub never delivers it.
 function terminalBody(replay: boolean, status: StubOutcome) {
   if (status === "refunded" || status === "refund_available") {
     return {

@@ -104,6 +104,14 @@ export async function collectPayment<T extends PaymentSnapshot>(
   return settleOrThrow(outcome.snapshot);
 }
 
+/** A refunded payment may have been delivered late as well, so only a failed one says nothing was. */
+export function endedUndelivered(payment: string, status: string): string {
+  return status === "refunded"
+    ? `payment ${payment} refunded: the deposit was returned (if the settler delivered after the ` +
+        `refund was authorized, the recipient may have been paid as well)`
+    : `payment ${payment} ${status} and nothing was delivered`;
+}
+
 function settleOrThrow<T extends PaymentSnapshot>(snapshot: T): PaymentOutcome<T> {
   const payment = snapshot.payment_id ?? "(unidentified)";
   // Typed as the SDK's status union, so a status a later SDK adds fails to compile here
@@ -113,20 +121,20 @@ function settleOrThrow<T extends PaymentSnapshot>(snapshot: T): PaymentOutcome<T
   switch (status) {
     case "completed":
       return { status, snapshot };
-    // Not delivered, and the deposit is still in escrow: the refund waits on the payer, so
-    // waiting longer does not help. The payment ends refunded, never completed.
+    // Not delivered in time: the refund waits on the payer, so waiting longer does not help.
+    // Do not pay again before the refund lands: the deposit stays in escrow until then.
     case "refund_available":
       throw new Error(
-        `payment ${payment} is refund_available: nothing was delivered and the deposit is still ` +
-          `in escrow until the refund lands; the payment then ends refunded, never completed. ` +
-          `Do not pay again while it is refund_available. To return the funds, read its ` +
-          `refund_signature with ` +
+        `payment ${payment} is refund_available: it was not delivered in time, and it ends ` +
+          `refunded, never completed, even if a late delivery reaches the recipient. Do not pay ` +
+          `again until the refund has landed: the deposit stays in escrow until then. To return ` +
+          `the funds, read its refund_signature with ` +
           `\`npx payment-status ${payment}\` and submit it to the source chain's escrow`,
       );
     case "failed":
     case "refunded":
       throw new Error(
-        `payment ${payment} ${status} and nothing was delivered. That request id now resolves ` +
+        `${endedUndelivered(payment, status)}. That request id now resolves ` +
           `to this payment for good, so re-attempting under it cannot recover — ` +
           `but the same corridor can still be paid: start another payment under a NEW ` +
           `request id (re-running without REQUEST_ID generates one)`,

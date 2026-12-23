@@ -218,7 +218,7 @@ test("a payment waiting on its refund names the payment and says not to pay agai
   });
   assert.notEqual(result.exitCode, 0, `a refund is not a delivery:\n${result.output}`);
   assert.match(result.output, /payment pay_stub_\w+ is refund_available/, `expected the payment id:\n${result.output}`);
-  assert.match(result.output, /Do not pay again/, `expected the warning:\n${result.output}`);
+  assert.match(result.output, /Do not pay again until the refund has landed/, `expected the warning:\n${result.output}`);
   assert.match(result.output, /npx payment-status pay_stub_\w+/, `expected how to read the refund:\n${result.output}`);
   assert.doesNotMatch(result.output, /Status: completed/, `must not report completion:\n${result.output}`);
 });
@@ -230,7 +230,8 @@ test("a refunded payment surfaces as terminal, not as a success", async () => {
     STUB_SETTLE_AS: "refunded",
   });
   assert.notEqual(result.exitCode, 0, `a refund is not a delivery:\n${result.output}`);
-  assert.match(result.output, /refunded and nothing was delivered/, `expected the terminal error:\n${result.output}`);
+  assert.match(result.output, /refunded: the deposit was returned/, `expected the terminal error:\n${result.output}`);
+  assert.doesNotMatch(result.output, /nothing was delivered/, `a late delivery may have paid the recipient:\n${result.output}`);
   assert.doesNotMatch(result.output, /Status: completed/, `must not report completion:\n${result.output}`);
 });
 

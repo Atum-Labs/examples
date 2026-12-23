@@ -262,10 +262,11 @@ test("stops on refund_available and says how to return the deposit", async () =>
       await assert.rejects(
         () => payPurchase(() => fetch(url), { intervalMs: 10 }),
         (err: Error) => {
-          assert.match(err.message, /payment pay_refund is refund_available/);
+          assert.match(err.message, /payment pay_refund is refund_available: it was not delivered in time/);
           assert.match(err.message, /refund_signature from GET \/v1\/payments\/pay_refund\/status/);
-          assert.match(err.message, /Do not pay for these goods under a new purchase id/);
-          assert.match(err.message, /ends refunded, never completed/);
+          assert.match(err.message, /Do not pay for these goods under a new purchase id until the refund has landed/);
+          assert.match(err.message, /ends refunded, never completed, even if a late delivery reaches the recipient/);
+          assert.doesNotMatch(err.message, /nothing was delivered/);
           assert.doesNotMatch(err.message, /still settling/);
           return true;
         },

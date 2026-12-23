@@ -312,7 +312,7 @@ test("real mode stops the payer on a payment waiting on its refund, and says how
     assert.equal(submissions.length, 1, `re-attempting cannot change a refund that waits on the payer:\n${run.merchant}`);
     assert.match(
       run.merchant,
-      new RegExp(`payment ${PAYMENT_ID} refund_available — not delivered; its deposit is still in escrow`),
+      new RegExp(`payment ${PAYMENT_ID} refund_available — not delivered in time; its deposit is still in escrow`),
       `the merchant must not call it still settling:\n${run.merchant}`,
     );
     assert.match(run.payer, new RegExp(`payment ${PAYMENT_ID} is refund_available`), `expected the payment id:\n${run.payer}`);
@@ -322,6 +322,23 @@ test("real mode stops the payer on a payment waiting on its refund, and says how
       `expected how to return the deposit:\n${run.payer}`,
     );
     assert.doesNotMatch(run.payer, /still settling/, `the payer must not end on "still settling":\n${run.payer}`);
+    assertNoGatewaySecret(run);
+  });
+});
+
+test("real mode keeps a refunding payment open, so the payer re-attempts the same purchase", async () => {
+  // refunding can still complete, so the re-attempt under the same purchase id collects the payout.
+  const refunding: GatewayAnswer = { status: 200, body: { payment_id: PAYMENT_ID, status: "refunding" } };
+  await withGateway([refunding, paidOut("completed")], async (gatewayUrl, submissions) => {
+    const run = await payThroughGateway(4166, gatewayUrl);
+    assert.equal(run.payerExitCode, 0, `payer exited non-zero:\n${run.payer}\n--- merchant ---\n${run.merchant}`);
+    assert.equal(submissions.length, 2, `expected the refunding answer and the re-attempt:\n${run.merchant}`);
+    assert.match(
+      run.merchant,
+      new RegExp(`payment ${PAYMENT_ID} refunding — not delivered; its deposit is still in escrow`),
+      `the merchant must log the refunding answer:\n${run.merchant}`,
+    );
+    assert.match(run.merchant, new RegExp(`settled — payment ${PAYMENT_ID}$`, "m"), `a completed payout is final:\n${run.merchant}`);
     assertNoGatewaySecret(run);
   });
 });
