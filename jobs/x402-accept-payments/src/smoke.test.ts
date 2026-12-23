@@ -35,10 +35,6 @@ const CLIENT_DIR = path.resolve(HERE, "../../x402-make-payments");
 // real .env (a live gateway, USE_STUB_FACILITATOR=false) can't leak into the children.
 const NO_DOTENV = path.join(HERE, "no-such.env");
 
-function tsxBin(dir: string): string {
-  return path.join(dir, "node_modules", ".bin", "tsx");
-}
-
 function randomPrivateKey(): string {
   return `0x${randomBytes(32).toString("hex")}`;
 }
@@ -127,7 +123,7 @@ function waitForListening(
 
 function runClient(env: Record<string, string>): Promise<RunResult> {
   return new Promise((resolve, reject) => {
-    const client = spawn(tsxBin(CLIENT_DIR), ["src/client.ts"], {
+    const client = spawn(process.execPath, ["--import", "tsx", "src/client.ts"], {
       cwd: CLIENT_DIR,
       env: { ...process.env, DOTENV_CONFIG_PATH: NO_DOTENV, ...env },
     });
@@ -157,7 +153,7 @@ async function withMerchant(
     );
   }
 
-  const merchant = spawn(tsxBin(MERCHANT_DIR), ["src/merchant.ts"], {
+  const merchant = spawn(process.execPath, ["--import", "tsx", "src/merchant.ts"], {
     cwd: MERCHANT_DIR,
     env: { ...process.env, DOTENV_CONFIG_PATH: NO_DOTENV, PORT: String(port), ...env },
   });
@@ -324,7 +320,7 @@ test("refuses to start in real mode without a valid DEST_ADDRESS", async () => {
     USE_STUB_FACILITATOR: "false",
     DEST_ADDRESS: "0xYourMerchantAddressHere",
   };
-  const merchant = spawn(tsxBin(MERCHANT_DIR), ["src/merchant.ts"], { cwd: MERCHANT_DIR, env });
+  const merchant = spawn(process.execPath, ["--import", "tsx", "src/merchant.ts"], { cwd: MERCHANT_DIR, env });
   let output = "";
   merchant.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
   merchant.stderr.on("data", (chunk: Buffer) => (output += chunk.toString()));
