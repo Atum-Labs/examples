@@ -30,7 +30,7 @@ import {
   signerFromEthersWallet,
   type DeclarationRequest,
 } from "@atumlabs/payment-gateway-client/signing";
-import { collectPayment } from "./purchase.js";
+import { beforeNewId, collectPayment, endedUndelivered } from "./purchase.js";
 import { STUB_OUTCOMES, startStubGateway, type StubGateway } from "./stub-gateway.js";
 import { startStubAuth, stubCredential, type StubAuth } from "./stub-auth.js";
 import { assetName, banner, corridorLabel, detail, formatAmount, line, logArrival, settledAfter } from "./display.js";
@@ -416,7 +416,7 @@ export function paymentCallError(error: unknown, action: string): Error {
  * then `Status: <status>`. Exits 5 when the payout is on chain but not yet final.
  *
  * @param submitted - the gateway's answer to the call that created the payment
- * @throws if nothing was delivered
+ * @throws if the payment did not complete
  */
 export async function reportOutcome(gateway: Gateway, submitted: PaymentResponse): Promise<void> {
   const { client, stub, session } = gateway;
@@ -457,8 +457,9 @@ export async function reportOutcome(gateway: Gateway, submitted: PaymentResponse
 
   if (outcome.status !== "completed" && outcome.status !== "finalizing") {
     throw new Error(
-      `payment ${submitted.payment_id} ${outcome.status} and nothing was delivered. ` +
-        `That request id now resolves to this payment for good — start another under a NEW id.`,
+      `${endedUndelivered(submitted.payment_id, outcome.status)}. ` +
+        `That request id now resolves to this payment for good — start another under a NEW id.` +
+        beforeNewId(outcome.status),
     );
   }
 

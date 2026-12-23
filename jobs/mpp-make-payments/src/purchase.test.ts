@@ -85,6 +85,34 @@ test("stops immediately on a terminal failure and says a new purchase id is need
   );
 });
 
+for (const state of ["failed", "refunded"]) {
+  test(`${state}: asks to check the recipient before a new purchase id only when refunded`, async () => {
+    await withServer(
+      (_req, res) => {
+        problem(res, {
+          type: "https://paymentauth.org/problems/verification-failed",
+          detail: `the payment ${state}`,
+          paymentId: "pay_dead",
+          state,
+        });
+      },
+      async (url) => {
+        await assert.rejects(
+          () => payPurchase(() => fetch(url), { intervalMs: 10 }),
+          (err: Error) => {
+            assert.match(err.message, /NEW purchase id/);
+            assert.equal(
+              /confirm the recipient was not paid: a late delivery may have reached them/.test(err.message),
+              state === "refunded",
+            );
+            return true;
+          },
+        );
+      },
+    );
+  });
+}
+
 test("gives up after maxAttempts, naming the payment so it can still be collected", async () => {
   let attempts = 0;
 
@@ -243,8 +271,8 @@ test("names each re-attempt's reason from the answer that attempt got", async (t
 });
 
 // refund_available waits on the payer: nobody else submits the refund, so re-attempting cannot
-// change it. The payer is told how to get the deposit back, and not to pay again, since a late
-// delivery can still complete the payment.
+// change it. The payer is told how to get the deposit back, and not to pay again while the
+// deposit is still in escrow.
 test("stops on refund_available and says how to return the deposit", async () => {
   let attempts = 0;
 
@@ -262,9 +290,11 @@ test("stops on refund_available and says how to return the deposit", async () =>
       await assert.rejects(
         () => payPurchase(() => fetch(url), { intervalMs: 10 }),
         (err: Error) => {
-          assert.match(err.message, /payment pay_refund is refund_available/);
+          assert.match(err.message, /payment pay_refund is refund_available: it was not delivered in time/);
           assert.match(err.message, /refund_signature from GET \/v1\/payments\/pay_refund\/status/);
-          assert.match(err.message, /Do not pay for these goods under a new purchase id/);
+          assert.match(err.message, /Do not pay for these goods under a new purchase id until the refund has landed/);
+          assert.match(err.message, /ends refunded, never completed, even if a late delivery reaches the recipient/);
+          assert.doesNotMatch(err.message, /nothing was delivered/);
           assert.doesNotMatch(err.message, /still settling/);
           return true;
         },

@@ -300,8 +300,8 @@ test("real mode stops the payer on a refusal whose request must change, and says
 });
 
 test("real mode stops the payer on a payment waiting on its refund, and says how to return the deposit", async () => {
-  // Nobody but the payer submits this refund, so re-attempting cannot change it; and a late
-  // delivery can still complete the payment, so the payer must not pay again under a new id.
+  // Nobody but the payer submits this refund, so re-attempting cannot change it; and the deposit
+  // is still in escrow until it lands, so the payer must not pay again under a new id.
   const refundAvailable: GatewayAnswer = {
     status: 200,
     body: { payment_id: PAYMENT_ID, status: "refund_available" },
@@ -312,7 +312,7 @@ test("real mode stops the payer on a payment waiting on its refund, and says how
     assert.equal(submissions.length, 1, `re-attempting cannot change a refund that waits on the payer:\n${run.merchant}`);
     assert.match(
       run.merchant,
-      new RegExp(`payment ${PAYMENT_ID} refund_available — not delivered; its deposit is still in escrow`),
+      new RegExp(`payment ${PAYMENT_ID} refund_available — not delivered in time; its deposit is still in escrow`),
       `the merchant must not call it still settling:\n${run.merchant}`,
     );
     assert.match(run.payer, new RegExp(`payment ${PAYMENT_ID} is refund_available`), `expected the payment id:\n${run.payer}`);
@@ -322,6 +322,53 @@ test("real mode stops the payer on a payment waiting on its refund, and says how
       `expected how to return the deposit:\n${run.payer}`,
     );
     assert.doesNotMatch(run.payer, /still settling/, `the payer must not end on "still settling":\n${run.payer}`);
+    assertNoGatewaySecret(run);
+  });
+});
+
+test("real mode stops the payer on a refunded payment, and asks to check the recipient before a new purchase id", async () => {
+  const refunded: GatewayAnswer = { status: 200, body: { payment_id: PAYMENT_ID, status: "refunded" } };
+  await withGateway([refunded], async (gatewayUrl, submissions) => {
+    const run = await payThroughGateway(4167, gatewayUrl);
+    assert.notEqual(run.payerExitCode, 0, `a refund is not a delivery:\n${run.payer}`);
+    assert.equal(submissions.length, 1, `a refunded payment is terminal:\n${run.merchant}`);
+    for (const [side, output] of [["merchant", run.merchant], ["payer", run.payer]] as const) {
+      assert.match(
+        output,
+        /confirm the recipient was not paid: a late delivery may have reached them/,
+        `the ${side} must ask for the delivery check:\n${output}`,
+      );
+    }
+    assertNoGatewaySecret(run);
+  });
+});
+
+test("real mode stops the payer on a failed payment, with no delivery check", async () => {
+  const failed: GatewayAnswer = { status: 200, body: { payment_id: PAYMENT_ID, status: "failed" } };
+  await withGateway([failed], async (gatewayUrl) => {
+    const run = await payThroughGateway(4168, gatewayUrl);
+    assert.notEqual(run.payerExitCode, 0, `a failed payment is not a delivery:\n${run.payer}`);
+    assert.match(run.payer, /NEW purchase id/, `expected the new-id advice:\n${run.payer}`);
+    for (const output of [run.merchant, run.payer]) {
+      assert.doesNotMatch(output, /confirm the recipient was not paid/, `failed needs no delivery check:\n${output}`);
+    }
+    assertNoGatewaySecret(run);
+  });
+});
+
+test("real mode keeps a refunding payment open, so the payer re-attempts the same purchase", async () => {
+  // refunding can still complete, so the re-attempt under the same purchase id collects the payout.
+  const refunding: GatewayAnswer = { status: 200, body: { payment_id: PAYMENT_ID, status: "refunding" } };
+  await withGateway([refunding, paidOut("completed")], async (gatewayUrl, submissions) => {
+    const run = await payThroughGateway(4166, gatewayUrl);
+    assert.equal(run.payerExitCode, 0, `payer exited non-zero:\n${run.payer}\n--- merchant ---\n${run.merchant}`);
+    assert.equal(submissions.length, 2, `expected the refunding answer and the re-attempt:\n${run.merchant}`);
+    assert.match(
+      run.merchant,
+      new RegExp(`payment ${PAYMENT_ID} refunding — not delivered; its deposit is still in escrow`),
+      `the merchant must log the refunding answer:\n${run.merchant}`,
+    );
+    assert.match(run.merchant, new RegExp(`settled — payment ${PAYMENT_ID}$`, "m"), `a completed payout is final:\n${run.merchant}`);
     assertNoGatewaySecret(run);
   });
 });

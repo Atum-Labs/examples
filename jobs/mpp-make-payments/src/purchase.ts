@@ -162,20 +162,22 @@ export async function payPurchase(
         `payment ${problem.paymentId ?? "(unidentified)"} did not settle, and re-attempting ` +
           `cannot recover it. A terminal failure keeps its identifier, so that purchase id now ` +
           `resolves to the failed payment for good — the goods can still be bought, but under a ` +
-          `NEW purchase id. Cause: ${problem.detail ?? "the merchant answered 402 with no problem details"}`,
+          `NEW purchase id. ` +
+          (problem.state === "refunded" ? `Before you pay again under a new purchase id, confirm the recipient was not paid: a late delivery may have reached them. ` : "") +
+          `Cause: ${problem.detail ?? "the merchant answered 402 with no problem details"}`,
       );
     }
 
     paymentId = problem.paymentId ?? paymentId;
     // The refund waits on this payer: nobody else submits it, so re-attempting does not help.
-    // It is not spent either — a late delivery can still complete it — so paying again under a
-    // new purchase id could pay twice.
+    // The deposit stays in escrow until the refund lands, so do not pay again under a new
+    // purchase id before then.
     if (problem.state === "refund_available") {
       throw new Error(
-        `payment ${paymentId ?? "(unidentified)"} is refund_available: nothing was delivered and ` +
-          `the deposit is still in escrow. Do not pay for these goods under a new purchase id ` +
-          `while it is refund_available — a late delivery can still complete it, and re-running ` +
-          `this purchase under the same identifier collects that. To return the funds, read its ` +
+        `payment ${paymentId ?? "(unidentified)"} is refund_available: it was not delivered in ` +
+          `time, and it ends refunded, never completed, even if a late delivery reaches the ` +
+          `recipient. Do not pay for these goods under a new purchase id until the refund has ` +
+          `landed: the deposit stays in escrow until then. To return the funds, read its ` +
           `refund_signature from GET /v1/payments/${paymentId ?? "{paymentId}"}/status on the ` +
           `gateway and submit it to the source chain's escrow.`,
       );

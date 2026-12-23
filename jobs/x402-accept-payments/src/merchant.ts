@@ -709,7 +709,10 @@ function buildApp(requirements: PaymentRequirements): express.Express {
           `and costs nothing. Do not pay again under a new identifier.`
         : reason === SETTLEMENT_FAILED
           ? `Settlement failed terminally (payment ${paymentId}). This purchase's identifier ` +
-            `now resolves to a dead payment, so a fresh attempt needs a NEW identifier.`
+            `now resolves to a dead payment, so a fresh attempt needs a NEW identifier.` +
+            (settled.extensions?.atum?.state === "refunded"
+              ? ` Before you pay again under a new identifier, confirm the recipient was not paid: a late delivery may have reached them.`
+              : "")
           : `The payment was refused and nothing was charged: ${settled.errorMessage ?? reason}`;
 
       const challenge = challengeOf(error);

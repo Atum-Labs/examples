@@ -314,7 +314,7 @@ function deliverResource(status: number, body: string | undefined): number {
 function noAuthorizationAdvice(status: string): string {
   switch (status) {
     case "refund_available":
-      return "No settlement operator delivered. The deposit can be refunded: the payment's status carries the refund signature.";
+      return "No settlement operator delivered in time. The deposit can be refunded: the payment's status carries the refund signature. Don't pay again until the refund has landed.";
     case "failed":
     case "refunded":
       return `The payment is final. Re-running with REQUEST_ID=${requestId} lands on this same payment, so buying again needs a new request id.`;

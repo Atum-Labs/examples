@@ -59,6 +59,27 @@ test("re-attempts at once when the connection drops, then returns the response t
   );
 });
 
+for (const state of ["failed", "refunded"]) {
+  test(`a terminal ${state} payment asks to check the recipient before a new identifier only when refunded`, async () => {
+    const report = { success: false, errorReason: "settlement_failed", extensions: { atum: { paymentId: "pay_1", state } } };
+    await withServer(
+      (_req, res) => {
+        res.writeHead(402, { "payment-response": Buffer.from(JSON.stringify(report)).toString("base64") });
+        res.end("{}");
+      },
+      async (url) => {
+        const err = await payPurchase(() => fetch(url), { intervalMs: 1 }).then(
+          () => assert.fail("expected a terminal failure"),
+          (e: Error) => e,
+        );
+        assert.match(err.message, /NEW identifier/);
+        assert.equal(/confirm the recipient was not paid: a late delivery may have reached them/.test(err.message), state === "refunded");
+        assert.equal(/nothing was delivered/.test(err.message), state === "failed");
+      },
+    );
+  });
+}
+
 test("gives up after three network errors in a row, naming the cause", async () => {
   let attempts = 0;
 

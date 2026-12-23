@@ -208,8 +208,8 @@ for (const session of [false, true]) {
   });
 }
 
-// A payment waiting on its refund is not final: a late delivery can still complete it. The
-// payer must be told not to pay again, and how to reach the refund, by the payment's id.
+// A payment waiting on its refund is not final: it ends refunded once the payer submits the
+// refund. The payer must be told not to pay again, and how to reach the refund, by the payment's id.
 test("a payment waiting on its refund names the payment and says not to pay again", async () => {
   const result = await runClient({
     ...STUB_ENV,
@@ -218,7 +218,7 @@ test("a payment waiting on its refund names the payment and says not to pay agai
   });
   assert.notEqual(result.exitCode, 0, `a refund is not a delivery:\n${result.output}`);
   assert.match(result.output, /payment pay_stub_\w+ is refund_available/, `expected the payment id:\n${result.output}`);
-  assert.match(result.output, /Do not pay again/, `expected the warning:\n${result.output}`);
+  assert.match(result.output, /Do not pay again until the refund has landed/, `expected the warning:\n${result.output}`);
   assert.match(result.output, /npx payment-status pay_stub_\w+/, `expected how to read the refund:\n${result.output}`);
   assert.doesNotMatch(result.output, /Status: completed/, `must not report completion:\n${result.output}`);
 });
@@ -230,7 +230,9 @@ test("a refunded payment surfaces as terminal, not as a success", async () => {
     STUB_SETTLE_AS: "refunded",
   });
   assert.notEqual(result.exitCode, 0, `a refund is not a delivery:\n${result.output}`);
-  assert.match(result.output, /refunded and nothing was delivered/, `expected the terminal error:\n${result.output}`);
+  assert.match(result.output, /refunded: the deposit was returned/, `expected the terminal error:\n${result.output}`);
+  assert.match(result.output, /confirm the recipient was not paid/, `expected the delivery check before a new id:\n${result.output}`);
+  assert.doesNotMatch(result.output, /nothing was delivered/, `a late delivery may have paid the recipient:\n${result.output}`);
   assert.doesNotMatch(result.output, /Status: completed/, `must not report completion:\n${result.output}`);
 });
 
