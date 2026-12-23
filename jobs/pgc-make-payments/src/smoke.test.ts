@@ -231,6 +231,7 @@ test("a refunded payment surfaces as terminal, not as a success", async () => {
   });
   assert.notEqual(result.exitCode, 0, `a refund is not a delivery:\n${result.output}`);
   assert.match(result.output, /refunded: the deposit was returned/, `expected the terminal error:\n${result.output}`);
+  assert.match(result.output, /confirm the recipient was not paid/, `expected the delivery check before a new id:\n${result.output}`);
   assert.doesNotMatch(result.output, /nothing was delivered/, `a late delivery may have paid the recipient:\n${result.output}`);
   assert.doesNotMatch(result.output, /Status: completed/, `must not report completion:\n${result.output}`);
 });

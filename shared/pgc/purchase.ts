@@ -107,9 +107,15 @@ export async function collectPayment<T extends PaymentSnapshot>(
 /** A refunded payment may have been delivered late as well, so only a failed one says nothing was. */
 export function endedUndelivered(payment: string, status: string): string {
   return status === "refunded"
-    ? `payment ${payment} refunded: the deposit was returned (if the settler delivered after the ` +
-        `refund was authorized, the recipient may have been paid as well)`
+    ? `payment ${payment} refunded: the deposit was returned`
     : `payment ${payment} ${status} and nothing was delivered`;
+}
+
+/** What a refunded payer checks before paying again under a new id; empty for any other status. */
+export function beforeNewId(status: string): string {
+  return status === "refunded"
+    ? ` Before you pay again under a new request id, confirm the recipient was not paid: a late delivery may have reached them.`
+    : "";
 }
 
 function settleOrThrow<T extends PaymentSnapshot>(snapshot: T): PaymentOutcome<T> {
@@ -137,7 +143,7 @@ function settleOrThrow<T extends PaymentSnapshot>(snapshot: T): PaymentOutcome<T
         `${endedUndelivered(payment, status)}. That request id now resolves ` +
           `to this payment for good, so re-attempting under it cannot recover — ` +
           `but the same corridor can still be paid: start another payment under a NEW ` +
-          `request id (re-running without REQUEST_ID generates one)`,
+          `request id (re-running without REQUEST_ID generates one).${beforeNewId(status)}`,
       );
     case "pending":
     case "finalizing":

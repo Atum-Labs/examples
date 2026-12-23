@@ -162,7 +162,9 @@ export async function payPurchase(
         `payment ${problem.paymentId ?? "(unidentified)"} did not settle, and re-attempting ` +
           `cannot recover it. A terminal failure keeps its identifier, so that purchase id now ` +
           `resolves to the failed payment for good — the goods can still be bought, but under a ` +
-          `NEW purchase id. Cause: ${problem.detail ?? "the merchant answered 402 with no problem details"}`,
+          `NEW purchase id. ` +
+          (problem.state === "refunded" ? `Before you pay again under a new purchase id, confirm the recipient was not paid: a late delivery may have reached them. ` : "") +
+          `Cause: ${problem.detail ?? "the merchant answered 402 with no problem details"}`,
       );
     }
 

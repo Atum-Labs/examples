@@ -121,9 +121,14 @@ export async function payPurchase(attempt: () => Promise<Response>, options: Pur
     if (settle.success) return { response, settle, attempts: i };
 
     if (settle.errorReason !== SETTLEMENT_PENDING) {
+      // A refunded payment may have been delivered late as well, so only a failed one says nothing was.
+      const refunded = settle.extensions?.atum?.state === "refunded";
       throw new Error(
         settle.errorReason === SETTLEMENT_FAILED
-          ? `payment ${paymentId} failed and nothing was delivered; a new purchase needs a new identifier` +
+          ? (refunded
+              ? `payment ${paymentId} refunded: the deposit was returned; a new purchase needs a new identifier. ` +
+                `Before you pay again under a new identifier, confirm the recipient was not paid: a late delivery may have reached them`
+              : `payment ${paymentId} failed and nothing was delivered; a new purchase needs a new identifier`) +
             (settle.errorMessage ? `. Cause: ${settle.errorMessage}` : "")
           : `the payment was refused and nothing was charged: ${settle.errorReason ?? "(no reason given)"}` +
             (settle.errorMessage ? ` (${settle.errorMessage})` : ""),

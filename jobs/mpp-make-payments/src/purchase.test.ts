@@ -85,6 +85,34 @@ test("stops immediately on a terminal failure and says a new purchase id is need
   );
 });
 
+for (const state of ["failed", "refunded"]) {
+  test(`${state}: asks to check the recipient before a new purchase id only when refunded`, async () => {
+    await withServer(
+      (_req, res) => {
+        problem(res, {
+          type: "https://paymentauth.org/problems/verification-failed",
+          detail: `the payment ${state}`,
+          paymentId: "pay_dead",
+          state,
+        });
+      },
+      async (url) => {
+        await assert.rejects(
+          () => payPurchase(() => fetch(url), { intervalMs: 10 }),
+          (err: Error) => {
+            assert.match(err.message, /NEW purchase id/);
+            assert.equal(
+              /confirm the recipient was not paid: a late delivery may have reached them/.test(err.message),
+              state === "refunded",
+            );
+            return true;
+          },
+        );
+      },
+    );
+  });
+}
+
 test("gives up after maxAttempts, naming the payment so it can still be collected", async () => {
   let attempts = 0;
 

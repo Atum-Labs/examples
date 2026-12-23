@@ -174,12 +174,15 @@ export async function payPurchase(
     }
 
     if (settle.errorReason !== SETTLEMENT_PENDING) {
+      // A refunded payment may have been delivered late as well, so only a failed one says nothing was.
+      const refunded = settle.extensions?.atum?.state === "refunded";
       throw new Error(
         settle.errorReason === SETTLEMENT_FAILED
-          ? `payment ${paymentId} failed and nothing was delivered. That identifier now resolves ` +
-            `to this failed payment for good, so re-attempting under it cannot recover — but the ` +
-            `goods can still be bought: start another payment under a NEW identifier (re-running ` +
-            `without PURCHASE_ID generates one)` +
+          ? `payment ${paymentId} ${refunded ? "refunded: the deposit was returned" : "failed and nothing was delivered"}. ` +
+            `That identifier now resolves to this payment for good, so re-attempting under it cannot ` +
+            `recover — but the goods can still be bought: start another payment under a NEW identifier ` +
+            `(re-running without PURCHASE_ID generates one)` +
+            (refunded ? `. Before you pay again under a new identifier, confirm the recipient was not paid: a late delivery may have reached them` : "") +
             (settle.errorMessage ? `. Cause: ${settle.errorMessage}` : "")
           : `the payment was refused and nothing was charged, so this identifier is still usable ` +
             `once the cause is fixed: ${settle.errorReason ?? "(no reason given)"}` +

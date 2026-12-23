@@ -104,6 +104,7 @@ Cross-chain settlement can take longer than the gateway holds a connection open 
 | *(none — `success: true`)* | Settled | Nothing; the resource is served |
 | `settlement_pending` | Accepted, still settling | **Re-attempt the same purchase** — it resolves onto this payment |
 | `settlement_failed` | Terminal failure | **A new payment, under a new identifier** — this one can never settle |
+| `settlement_failed`, `state` is `refunded` | Not delivered in time and the funds were returned | Before you pay again under a new identifier, confirm the recipient was not paid: a late delivery may have reached them. This one can never settle |
 | `settlement_not_accepted` | Never taken up — no receipt and no payment id, so there is nothing to wait on | Nothing was charged and the identifier is unspent; pay the same purchase again once the cause is fixed |
 | a gateway code | Refused; nothing charged | Fix the request and pay the same purchase again |
 

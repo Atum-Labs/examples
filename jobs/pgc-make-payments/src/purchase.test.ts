@@ -59,8 +59,7 @@ test("answers a payment already waiting on its refund without waiting", async ()
 
 for (const [terminal, ended] of [
   ["failed", "failed and nothing was delivered"],
-  // A late delivery may have reached the recipient after the refund was authorized.
-  ["refunded", "refunded: the deposit was returned \\(if the settler delivered after the refund was authorized, the recipient may have been paid as well\\)"],
+  ["refunded", "refunded: the deposit was returned"],
 ]) {
   test(`treats ${terminal} as terminal: the request id is spent, a new one can pay`, async () => {
     const s = statuses("pending", terminal);
@@ -68,6 +67,8 @@ for (const [terminal, ended] of [
       () => collectPayment(s.fetchStatus, FAST),
       (err: Error) => {
         assert.match(err.message, new RegExp(`payment ${PAYMENT_ID} ${ended}.*NEW request id`, "s"));
+        // A late delivery may have reached the recipient after the refund was authorized.
+        assert.equal(/confirm the recipient was not paid: a late delivery may have reached them/.test(err.message), terminal === "refunded");
         if (terminal === "refunded") assert.doesNotMatch(err.message, /nothing was delivered/);
         return true;
       },

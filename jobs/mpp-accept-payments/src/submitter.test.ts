@@ -326,6 +326,36 @@ test("real mode stops the payer on a payment waiting on its refund, and says how
   });
 });
 
+test("real mode stops the payer on a refunded payment, and asks to check the recipient before a new purchase id", async () => {
+  const refunded: GatewayAnswer = { status: 200, body: { payment_id: PAYMENT_ID, status: "refunded" } };
+  await withGateway([refunded], async (gatewayUrl, submissions) => {
+    const run = await payThroughGateway(4167, gatewayUrl);
+    assert.notEqual(run.payerExitCode, 0, `a refund is not a delivery:\n${run.payer}`);
+    assert.equal(submissions.length, 1, `a refunded payment is terminal:\n${run.merchant}`);
+    for (const [side, output] of [["merchant", run.merchant], ["payer", run.payer]] as const) {
+      assert.match(
+        output,
+        /confirm the recipient was not paid: a late delivery may have reached them/,
+        `the ${side} must ask for the delivery check:\n${output}`,
+      );
+    }
+    assertNoGatewaySecret(run);
+  });
+});
+
+test("real mode stops the payer on a failed payment, with no delivery check", async () => {
+  const failed: GatewayAnswer = { status: 200, body: { payment_id: PAYMENT_ID, status: "failed" } };
+  await withGateway([failed], async (gatewayUrl) => {
+    const run = await payThroughGateway(4168, gatewayUrl);
+    assert.notEqual(run.payerExitCode, 0, `a failed payment is not a delivery:\n${run.payer}`);
+    assert.match(run.payer, /NEW purchase id/, `expected the new-id advice:\n${run.payer}`);
+    for (const output of [run.merchant, run.payer]) {
+      assert.doesNotMatch(output, /confirm the recipient was not paid/, `failed needs no delivery check:\n${output}`);
+    }
+    assertNoGatewaySecret(run);
+  });
+});
+
 test("real mode keeps a refunding payment open, so the payer re-attempts the same purchase", async () => {
   // refunding can still complete, so the re-attempt under the same purchase id collects the payout.
   const refunding: GatewayAnswer = { status: 200, body: { payment_id: PAYMENT_ID, status: "refunding" } };

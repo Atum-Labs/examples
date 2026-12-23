@@ -30,7 +30,7 @@ import {
   signerFromEthersWallet,
   type DeclarationRequest,
 } from "@atumlabs/payment-gateway-client/signing";
-import { collectPayment, endedUndelivered } from "./purchase.js";
+import { beforeNewId, collectPayment, endedUndelivered } from "./purchase.js";
 import { STUB_OUTCOMES, startStubGateway, type StubGateway } from "./stub-gateway.js";
 import { startStubAuth, stubCredential, type StubAuth } from "./stub-auth.js";
 import { assetName, banner, corridorLabel, detail, formatAmount, line, logArrival, settledAfter } from "./display.js";
@@ -458,7 +458,8 @@ export async function reportOutcome(gateway: Gateway, submitted: PaymentResponse
   if (outcome.status !== "completed" && outcome.status !== "finalizing") {
     throw new Error(
       `${endedUndelivered(submitted.payment_id, outcome.status)}. ` +
-        `That request id now resolves to this payment for good — start another under a NEW id.`,
+        `That request id now resolves to this payment for good — start another under a NEW id.` +
+        beforeNewId(outcome.status),
     );
   }
 

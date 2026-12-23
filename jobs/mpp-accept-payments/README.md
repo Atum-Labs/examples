@@ -91,6 +91,7 @@ Cross-chain settlement can take longer than the gateway holds a connection open 
 | a receipt | The payout is on chain: `finalizing`, or `completed` once its chain has made it final | Nothing; the resource is served |
 | `SettlementPendingError` | Accepted and still settling, or the submission's outcome is unknown | **Re-attempt the same purchase** — it resolves onto this payment |
 | `SettlementFailedError` | Terminal failure | **A new payment, under a new purchase id** — this one can never settle |
+| `SettlementFailedError`, `state` is `refunded` | Not delivered in time and the funds were returned | Before you pay again under a new purchase id, confirm the recipient was not paid: a late delivery may have reached them. This one can never settle |
 | `PaymentRetryableError` | The gateway could not take it this time; nothing charged | Re-attempt the same purchase shortly |
 | `PaymentRejectedError` | Refused; nothing charged | Fix the request and pay the same purchase again |
 

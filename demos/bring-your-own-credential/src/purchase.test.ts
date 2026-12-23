@@ -23,6 +23,18 @@ test("a terminal failure stops at once and says the identifier is spent", async 
   assert.equal(attempts, 1);
 });
 
+for (const state of ["failed", "refunded"]) {
+  test(`a terminal ${state} payment asks to check the recipient before a new identifier only when refunded`, async () => {
+    const err = await payPurchase(
+      async () => answer(402, { success: false, errorReason: "settlement_failed", extensions: { atum: { paymentId: "pay_1", state } } }),
+      { intervalMs: 1 },
+    ).then(() => assert.fail("expected a terminal failure"), (e: Error) => e);
+    assert.match(err.message, /new identifier/);
+    assert.equal(/confirm the recipient was not paid: a late delivery may have reached them/.test(err.message), state === "refunded");
+    assert.equal(/nothing was delivered/.test(err.message), state === "failed");
+  });
+}
+
 test("a refusal by the facilitator stops at once and says nothing was charged", async () => {
   await assert.rejects(
     payPurchase(async () => answer(402, { success: false, errorReason: "invalid_payload", errorMessage: "bad signature" }), { intervalMs: 1 }),
