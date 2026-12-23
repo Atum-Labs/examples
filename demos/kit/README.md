@@ -2,7 +2,7 @@
 
 The parts every demo stack shares. A demo picks an agent, a wallet and a merchant protocol; the kit runs the purchase between them. It requests a transfer authorization from Atum, pays the merchant with it, keeps a run record that a cut-off purchase resumes from without paying twice, and tells the agent its next step.
 
-A second stack (a shell skill paying from a raw key file) is built in the tests, in [`test/second-stack.test.mjs`](test/second-stack.test.mjs), and pays end to end against local stubs.
+[`x402-pay-with-standard-scheme`](../x402-pay-with-standard-scheme) is built from it. A second stack (a shell skill paying from a raw key file) is built in the tests, in [`test/second-stack.test.mjs`](test/second-stack.test.mjs), and pays end to end against local stubs.
 
 > Demo code, not a supported client. The payment itself is a [job](../../jobs): the kit imports it rather than copying it.
 
@@ -17,6 +17,7 @@ A second stack (a shell skill paying from a raw key file) is built in the tests,
 | `wallets/raw-key/` | A raw private key in a file, kept outside the app folder. |
 | `runs/` | Run records, locks and heartbeats (`run-record.mjs`), the rules that read a record into the agent's next step (`run-rules.mjs`), and the refunds waiting that a wallet admin's `status` names (`refunds-waiting.mjs`). |
 | `agent/` | The one command an agent skill runs (`skill-command.mjs`): `balance`, `preview`, `buy`, `resume` and `status`, each ending on one `next:` line. |
+| `agents/muse/` | The Muse install: the archive and the messages that install a skill in Muse's sandbox. |
 | `refunds/` | Submits the refund of a deposit whose transfer authorization was never used. |
 | `text.mjs` | Amounts, explorer links, and merchant text made safe to print. |
 
