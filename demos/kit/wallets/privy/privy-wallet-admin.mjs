@@ -2,8 +2,9 @@
 // with privyWalletAdmin(source), naming its source chain, token and limits, and runs its main from a
 // shell script of its own.
 //
-//   wallet-admin keys                       makes the wallet admin's and the agent's authorization keys
-//                                           (admin.key, agent.key); never replaces one (no Privy call)
+//   wallet-admin keys [--only admin|agent]  makes the wallet admin's and the agent's authorization keys
+//                                           (admin.key, agent.key), or only the one named, for an agent that
+//                                           runs elsewhere; never replaces one (no Privy call)
 //   wallet-admin balance                    USDC, allowance, ETH, payments covered (no Privy call)
 //   wallet-admin status [--payment <id>...] balance, plus the Privy wallet as set up and refunds waiting: the
 //                                           runs here plus each payment given (runs made in the agent)
@@ -14,7 +15,8 @@
 //
 // Config (env): PAYER_ADDRESS; optional <source.rpcSetting>, PAY_X402_RUNS; GATEWAY_URL for status (its
 // refund scan; without it status exits 1); PRIVY_APP_ID, PRIVY_WALLET_ID and PRIVY_APP_SECRET (or PRIVY_AUTHORIZATION) for status, setup and approve;
-// PRIVY_KEYS_DIR for where the keys are (default ~/.atum-demo/privy), keys needing nothing else. Exits 1 when something
+// PRIVY_KEYS_DIR for where the keys are (default ~/.atum-demo/privy), keys needing nothing else; PRIVY_AGENT_PUBLIC_KEY, the
+// public key `keys --only agent` printed where the agent runs, in place of agent.key for setup and status. Exits 1 when something
 // needs fixing. Demo code: `balance` is the read the skill can run, the rest is for a laptop.
 import { randomUUID } from 'node:crypto';
 import { writeFileSync, mkdirSync } from 'node:fs';
@@ -25,7 +27,7 @@ import { PaymentGatewayClient } from '@atumlabs/payment-gateway-client';
 import { getAddress } from 'ethers';
 import { privyEnv } from './privy-signer.mjs';
 import { PRIVY_TIMEOUT_MS, privyAnswer, privyFetch } from './privy-api.mjs';
-import { createKeyFiles, keysDir, readKeyFiles } from './privy-auth.mjs';
+import { KEY_FILES, authorizationPublicKey, createKeyFiles, keysDir, readKeyFile } from './privy-auth.mjs';
 import { approvePolicy, depositPolicy } from './privy-policy.mjs';
 import { readSetup, setUp, setupProblems } from './privy-setup.mjs';
 import { PERMIT2 } from '../../atum/deposit-check.mjs';
@@ -157,7 +159,7 @@ export function privyWalletAdmin(source) {
     return { sent: true, hash };
   }
 
-  /** Sets the Privy wallet at `payer` up with `keys` (readKeyFiles'), as privy-setup.mjs describes. */
+  /** Sets the Privy wallet at `payer` up with `keys`, { admin, agent } as adminConfig reads them, as privy-setup.mjs describes. */
   function setUpWallet({ privy, payer, keys }) {
     return setUp({ call: (request) => privyCall(privy, request), walletId: privy.walletId, payer, ...keys, ...policies() });
   }
@@ -171,21 +173,38 @@ export function privyWalletAdmin(source) {
       gateway: env.GATEWAY_URL,
       runsDir: env.PAY_X402_RUNS ?? defaultRunsDir,
       privy: () => privyEnv(env),
-      keys: () => readKeyFiles(keysDir(env)),
+      admin: () => readKeyFile(path.join(keysDir(env), KEY_FILES.admin)),
+      agent: () => agentKey(env),
     };
+  }
+
+  /**
+   * The agent's public key, all setup and status need of it: PRIVY_AGENT_PUBLIC_KEY, for an agent that made
+   * its key where it runs, or else agent.key's.
+   */
+  function agentKey(env) {
+    if (!env.PRIVY_AGENT_PUBLIC_KEY) return readKeyFile(path.join(keysDir(env), KEY_FILES.agent));
+    try {
+      return { file: 'PRIVY_AGENT_PUBLIC_KEY', publicKey: authorizationPublicKey(env.PRIVY_AGENT_PUBLIC_KEY) };
+    } catch (err) {
+      throw new Error(`PRIVY_AGENT_PUBLIC_KEY: ${err.message}`);
+    }
   }
 
   /** `receiptWait`: how often and how long approve waits for its receipt, 60 reads 2 s apart. */
   async function main(argv = process.argv.slice(2), env = process.env, receiptWait = { reads: 60, everyMs: 2000 }) {
-    const { positionals, values } = parseArgs({ args: argv, allowPositionals: true, options: { amount: { type: 'string' }, payment: { type: 'string', multiple: true, default: [] } } });
+    const { positionals, values } = parseArgs({ args: argv, allowPositionals: true, options: { amount: { type: 'string' }, payment: { type: 'string', multiple: true, default: [] }, only: { type: 'string' } } });
     const [command] = positionals;
     if (values.payment.length && command !== 'status') throw new Error('--payment goes with status only');
+    if (values.only !== undefined && command !== 'keys') throw new Error('--only goes with keys only');
 
     if (command === 'keys') {
-      const { admin, agent } = createKeyFiles(keysDir(env));
-      console.log(`the wallet admin's key: ${admin.file} (public key ${admin.publicKey})`);
-      console.log(`the agent's key: ${agent.file} (public key ${agent.publicKey})`);
-      console.log(`back up ${admin.file}: once it owns the Privy wallet, only it can change the wallet or its policies`);
+      if (values.only !== undefined && !Object.hasOwn(KEY_FILES, values.only)) throw new Error('keys --only takes admin or agent');
+      const { admin, agent } = createKeyFiles(keysDir(env), values.only === undefined ? undefined : [values.only]);
+      if (admin) console.log(`the wallet admin's key: ${admin.file} (public key ${admin.publicKey})`);
+      if (agent) console.log(`the agent's key: ${agent.file} (public key ${agent.publicKey})`);
+      if (agent && !admin) console.log('give the wallet admin only that public key: setup and status take it as PRIVY_AGENT_PUBLIC_KEY');
+      if (admin) console.log(`back up ${admin.file}: once it owns the Privy wallet, only it can change the wallet or its policies`);
       return 0;
     }
 
@@ -194,14 +213,14 @@ export function privyWalletAdmin(source) {
     const problems = [];
 
     if (command === 'setup') {
-      const out = await setUpWallet({ privy: cfg.privy(), payer: cfg.payer, keys: cfg.keys() });
+      const out = await setUpWallet({ privy: cfg.privy(), payer: cfg.payer, keys: { admin: cfg.admin(), agent: cfg.agent() } });
       console.log(out.changed ? `the Privy wallet is set up: ${setupLine(out.setup)}` : `the Privy wallet was already set up, nothing changed: ${setupLine(out.setup)}`);
       return 0;
     }
 
     if (command === 'approve') {
       if (!/^[0-9]+$/.test(values.amount ?? '')) throw new Error(`approve needs --amount <${symbol} atomic units>, e.g. ${10n ** BigInt(decimals)} for 1 ${symbol}`);
-      const out = await approve({ rpc, privy: cfg.privy(), payer: cfg.payer, admin: cfg.keys().admin, amount: BigInt(values.amount) });
+      const out = await approve({ rpc, privy: cfg.privy(), payer: cfg.payer, admin: cfg.admin(), amount: BigInt(values.amount) });
       if (!out.sent) {
         console.log(`nothing sent: ${out.reason}`);
       } else {
@@ -217,7 +236,7 @@ export function privyWalletAdmin(source) {
         else console.log(`approve mined in block ${Number(receipt.blockNumber)}`);
       }
     } else if (command !== 'balance' && command !== 'status') {
-      throw new Error('usage: wallet-admin keys | balance | status [--payment <id>...] | setup | approve --amount <units>');
+      throw new Error('usage: wallet-admin keys [--only admin|agent] | balance | status [--payment <id>...] | setup | approve --amount <units>');
     }
 
     // status checks the refunds first: the wallet admin's lookup of a payment made in the agent needs only
@@ -258,7 +277,7 @@ export function privyWalletAdmin(source) {
       try {
         const privy = cfg.privy();
         const setup = await readSetup((request) => privyCall(privy, request), privy.walletId);
-        const walletProblems = setupProblems(setup, { payer: cfg.payer, ...cfg.keys(), ...policies() });
+        const walletProblems = setupProblems(setup, { payer: cfg.payer, admin: cfg.admin(), agent: cfg.agent(), ...policies() });
         if (!walletProblems.length) console.log(`Privy wallet ${privy.walletId}: at PAYER_ADDRESS, ${setupLine(setup)}`);
         problems.push(...walletProblems);
       } catch (err) {

@@ -41,6 +41,18 @@ export function publicKeyOf(key) {
   return createPublicKey(key).export({ format: 'der', type: 'spki' }).toString('base64');
 }
 
+/** A P-256 public key as publicKeyOf and `keys` print it (base64 SPKI DER), in that form; refuses any other key. */
+export function authorizationPublicKey(text) {
+  let key;
+  try {
+    key = createPublicKey({ key: Buffer.from(String(text).trim(), 'base64'), format: 'der', type: 'spki' });
+  } catch {
+    throw new Error('it is not a base64 SPKI public key, as wallet-admin keys prints it');
+  }
+  if (key.asymmetricKeyDetails?.namedCurve !== 'prime256v1') throw new Error('it is not a P-256 key');
+  return key.export({ format: 'der', type: 'spki' }).toString('base64');
+}
+
 /** A new authorization key pair: { privateKey: "wallet-auth:...", publicKey }. */
 export function newAuthorizationKey() {
   const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
@@ -56,11 +68,12 @@ export function keysDir(env) {
 }
 
 /**
- * Makes a new admin and agent key in `dir`, each readable by its owner only, and returns
- * { admin, agent }, each { file, publicKey }. Refuses, writing nothing, when either file is there.
+ * Makes a new key in `dir` for each of `roles` (admin and agent by default), each readable by its owner
+ * only, and returns them by role, each { file, publicKey }. Refuses, writing nothing, when any of their
+ * files is there.
  */
-export function createKeyFiles(dir) {
-  const files = Object.fromEntries(Object.entries(KEY_FILES).map(([role, name]) => [role, path.join(dir, name)]));
+export function createKeyFiles(dir, roles = Object.keys(KEY_FILES)) {
+  const files = Object.fromEntries(roles.map((role) => [role, path.join(dir, KEY_FILES[role])]));
   const there = Object.values(files).filter((file) => existsSync(file));
   if (there.length) throw new Error(`refusing to replace ${there.join(' and ')}: a key Privy already knows can't be made again; to start over, move it aside first`);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -91,6 +104,17 @@ export function readKeyFile(file) {
     throw new Error(`${file}: ${err.message}`);
   }
   return { file, key, publicKey: publicKeyOf(key) };
+}
+
+/**
+ * The key for `role` in `dir`, as readKeyFile reads it, plus `made`: it is made first, as createKeyFiles
+ * makes it, only when there is none. Never replaces a key.
+ */
+export function ensureKeyFile(dir, role) {
+  const file = path.join(dir, KEY_FILES[role]);
+  const made = !existsSync(file);
+  if (made) createKeyFiles(dir, [role]);
+  return { ...readKeyFile(file), made };
 }
 
 /** The wallet admin's and the agent's keys in `dir`: { admin, agent }, each as readKeyFile reads it. */

@@ -39,6 +39,7 @@ test('every demo that imports the kit pins the kit\'s packages at the kit\'s ver
   const demos = readdirSync(DEMOS, { withFileTypes: true })
     .filter((d) => d.isDirectory() && d.name !== 'kit' && existsSync(path.join(DEMOS, d.name, 'package.json')))
     .filter((d) => walk(path.join(DEMOS, d.name)).some((f) => f.endsWith('.mjs') && readFileSync(path.join(DEMOS, d.name, f), 'utf8').includes("from '../kit/")));
+  assert.ok(demos.length > 0, 'at least one demo imports the kit');
   for (const { name } of demos) {
     const pkg = JSON.parse(readFileSync(path.join(DEMOS, name, 'package.json'), 'utf8'));
     const lock = JSON.parse(readFileSync(path.join(DEMOS, name, 'package-lock.json'), 'utf8'));

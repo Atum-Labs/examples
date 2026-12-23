@@ -18,7 +18,7 @@ const PAYER = new Wallet(PAYER_KEY).address;
 const erc20 = new Interface(['function balanceOf(address) view returns (uint256)']);
 
 /** The shell stack installed in `appDir`: its settings file, the skill command, and the key file outside it. */
-function shellStack(world, { usdcRpc = world.rpcUrl } = {}) {
+function shellStack(world, { usdcRpc = world.rpcUrl, extraCommands } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), 'shell-stack-'));
   const appDir = path.join(root, 'app');
   mkdirSync(appDir);
@@ -51,6 +51,7 @@ function shellStack(world, { usdcRpc = world.rpcUrl } = {}) {
       const usdc = BigInt(await jsonRpc(s.SOURCE_RPC_URL, 'eth_call', [{ to: TEST_SOURCE.token, data: erc20.encodeFunctionData('balanceOf', [address]) }, 'latest']));
       return { heading: `wallet ${address} on ${TEST_SOURCE.chainName}`, lines: [`${TEST_SOURCE.symbol} ${units(usdc, TEST_SOURCE.decimals)}`], problems: usdc ? [] : [`the wallet holds no ${TEST_SOURCE.symbol}`] };
     },
+    extraCommands,
   });
   const run = async (...argv) => {
     const { value: code, lines } = await captured((lines) => main(argv, { env: {}, out: (line) => lines.push(line) }));
@@ -145,4 +146,38 @@ test('the second stack keeps its key out of the app folder', async (t) => {
   assert.equal(last, 'next: fix-setup', 'a setup problem, not one a new purchase fixes');
   assert.notEqual(code, 0);
   assert.equal(world.requests.some((r) => r.path === '/v1/payments'), false, 'nothing submitted');
+});
+
+// A stack's own command (the install's, say) runs like the kit's: only over checked settings, and always
+// ending on one next: line, fix-setup when it throws.
+test('a stack\'s extra command runs with the checked settings, ends on its own next: line, and says fix the setup when it throws', async (t) => {
+  const world = await stubWorld();
+  t.after(() => world.close());
+  const seen = [];
+  const { run, settings } = shellStack(world, {
+    extraCommands: {
+      hello: async (s, out) => { seen.push(s); out('hello'); out('next: done'); return 0; },
+      broken: async () => { throw new Error('the key file is missing'); },
+    },
+  });
+  assert.deepEqual(await run('hello'), { code: 0, lines: ['hello', 'next: done'], text: 'hello\nnext: done', last: 'next: done' });
+  assert.deepEqual(seen, [settings]);
+  const broken = await run('broken');
+  assert.equal(broken.code, 2);
+  assert.deepEqual(broken.lines, ['the key file is missing', 'next: fix-setup']);
+  const unknown = await run('toString');
+  assert.equal(unknown.lines[0], 'usage: node shell-pay.mjs balance | preview <url> | buy <url> | resume <run-dir> | status <run-dir> | hello | broken');
+  assert.equal(unknown.last, 'next: fix-setup');
+});
+
+test('a stack\'s extra command does not run over settings that fail their check', async (t) => {
+  const world = await stubWorld();
+  t.after(() => world.close());
+  let ran = false;
+  const { run, settings } = shellStack(world, { extraCommands: { hello: async () => { ran = true; return 0; } } });
+  writeFileSync(path.join(path.dirname(settings.PAYER_KEY_FILE), 'app', 'settings.json'), JSON.stringify({ ...settings, PAYER_KEY_FILE: '' }));
+  const { code, last } = await run('hello');
+  assert.equal(code, 2);
+  assert.equal(last, 'next: fix-setup');
+  assert.equal(ran, false);
 });

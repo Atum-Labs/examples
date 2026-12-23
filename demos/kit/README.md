@@ -2,7 +2,7 @@
 
 The parts every demo stack shares. A demo picks an agent, a wallet and a merchant protocol; the kit runs the purchase between them. It requests a transfer authorization from Atum, pays the merchant with it, keeps a run record that a cut-off purchase resumes from without paying twice, and tells the agent its next step.
 
-A second stack (a shell skill paying from a raw key file) is built in the tests, in [`test/second-stack.test.mjs`](test/second-stack.test.mjs), and pays end to end against local stubs.
+[`x402-pay-with-standard-scheme`](../x402-pay-with-standard-scheme) is built from it. A second stack (a shell skill paying from a raw key file) is built in the tests, in [`test/second-stack.test.mjs`](test/second-stack.test.mjs), and pays end to end against local stubs.
 
 > Demo code, not a supported client. The payment itself is a [job](../../jobs): the kit imports it rather than copying it.
 
@@ -17,6 +17,7 @@ A second stack (a shell skill paying from a raw key file) is built in the tests,
 | `wallets/raw-key/` | A raw private key in a file, kept outside the app folder. |
 | `runs/` | Run records, locks and heartbeats (`run-record.mjs`), the rules that read a record into the agent's next step (`run-rules.mjs`), and the refunds waiting that a wallet admin's `status` names (`refunds-waiting.mjs`). |
 | `agent/` | The one command an agent skill runs (`skill-command.mjs`): `balance`, `preview`, `buy`, `resume` and `status`, each ending on one `next:` line. |
+| `agents/muse/` | The Muse install: the archive and the messages that install a skill in Muse's sandbox. |
 | `refunds/` | Submits the refund of a deposit whose transfer authorization was never used. |
 | `text.mjs` | Amounts, explorer links, and merchant text made safe to print. |
 
@@ -49,12 +50,14 @@ Privy holds the wallet's private key. Two authorization keys, which `wallet-admi
 - **The wallet admin's key** (`admin.key`) owns the wallet and both of its Privy policies. Privy takes a change to any of them only with this key's signature, and `approve` is signed with it. Back it up: without it, the wallet can't be changed again.
 - **The agent's key** (`agent.key`) is the wallet's one additional signer. Privy holds it to the deposit-only policy: a Permit2 deposit of the stack's token to the pinned escrow contract, of at most one payment.
 
+An agent that runs on another machine makes its own key there with `wallet-admin keys --only agent`, so its private key never leaves that machine. The wallet admin then makes only theirs, with `--only admin`, and sets `PRIVY_AGENT_PUBLIC_KEY` to the public key the agent printed: `setup` and `status` take the agent's key from it instead of `agent.key`, and `approve` reads only `admin.key`.
+
 The agent carries its key and the app credential. Together they can sign only what the deposit-only policy allows, and neither can change the wallet, its policies or its allowance. `wallet-admin setup` puts this in place, and `wallet-admin status` checks it.
 
 What this limits, and what it doesn't:
 
 - **The allowance is the agent's budget.** The agent can deposit at most the Permit2 allowance the wallet admin approves, in total across payments. Approve only what the demo needs. `approve --amount` sets the allowance to that amount, so `approve --amount 0` revokes it, for example if the agent's key may have leaked.
-- **The policy pins where a deposit goes, not which payment it's for.** The signer checks each deposit against its payment before it signs, but a compromised agent holding its key could sign a deposit to the escrow contract for another payment, within the allowance.
+- **The policy pins where a deposit goes, not which payment it's for.** The signer checks each deposit against its payment before it signs, but anyone holding the agent's key and the app credential can skip the signer: they could sign a real deposit to the escrow contract for a payment of their own, to a merchant they control, and collect the payout. The pinned escrow contract alone doesn't stop that. The allowance does: it bounds what they can take.
 
 The setup is Privy's. Another wallet adapter brings its own way to hold the agent to deposits, such as a person approving each one (`quoteWindowSeconds`).
 
