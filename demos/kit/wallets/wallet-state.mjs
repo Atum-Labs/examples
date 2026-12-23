@@ -3,6 +3,7 @@
 // the same way.
 import { formatEther, formatUnits, Interface } from 'ethers';
 import { PERMIT2 } from '../atum/deposit-check.mjs';
+import { jsonRpc as sharedJsonRpc } from '../json-rpc.mjs';
 
 export const erc20 = new Interface([
   'function balanceOf(address) view returns (uint256)',
@@ -46,31 +47,8 @@ export function walletState(source) {
     };
   }
 
-  /**
-   * A JSON-RPC call to `url`; an RPC that doesn't answer, or answers with an HTTP error or something
-   * other than JSON, says so, naming the call and the host (the URL itself may carry an API key).
-   */
-  async function jsonRpc(url, method, params) {
-    const host = new URL(url).host;
-    let res;
-    try {
-      res = await fetch(url, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-        signal: AbortSignal.timeout(30_000),
-      });
-    } catch (err) {
-      if (err.name === 'TimeoutError') throw new Error(`no answer from the ${chainName} RPC for ${method} within 30 s: re-run`);
-      throw Object.assign(new Error(`couldn't reach the ${chainName} RPC at ${host} (${err.cause?.code ?? err.message}): allow network access to ${host}, then run the command again`), { unreachable: host });
-    }
-    const other = `re-run, or set ${rpcSetting} to another ${chainName} RPC`;
-    if (!res.ok) throw new Error(`the ${chainName} RPC at ${host} answered ${method} with HTTP ${res.status}: ${other}`);
-    const body = await res.json().catch(() => undefined);
-    if (!body || typeof body !== 'object') throw new Error(`the ${chainName} RPC at ${host} answered ${method} with something other than JSON-RPC: ${other}`);
-    if (body.error) throw new Error(`${method}: ${body.error.message}`);
-    return body.result;
-  }
+  /** A JSON-RPC call to `url` on the source chain (json-rpc.mjs), its errors naming the chain and `rpcSetting`. */
+  const jsonRpc = (url, method, params) => sharedJsonRpc(url, method, params, { chainName, rpcSetting });
 
   /**
    * Whether approve(Permit2, amount) has nothing to do: `amount` is the allowance to set, so any other

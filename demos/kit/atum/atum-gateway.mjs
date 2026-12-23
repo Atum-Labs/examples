@@ -114,7 +114,7 @@ export function statusOutcome(status, { runDir, resumeCommand }) {
   switch (status?.status) {
     case 'refund_available':
       return { kind: 'refund-available', lines: [
-        'the settlement operator signed a refund: the deposit stays in the settlement vault until the refund signature is submitted to it',
+        'the settlement operator signed a refund: the deposit stays in the smart contract until the refund signature is submitted to it',
         `don't pay again; the refund signature is in ${runDir}/status-at-authorization.json`,
       ] };
     case 'refunded':
@@ -156,7 +156,7 @@ export function statusStep(status, { merchantChain }) {
     case 'refunding':
       return { step: 'wait', lines: ['no authorization was used; the deposit is being refunded'] };
     case 'refund_available':
-      return { step: 'tell-wallet-admin', lines: ['the deposit waits in the settlement vault for its refund to be submitted, which the wallet admin does'] };
+      return { step: 'tell-wallet-admin', lines: ['the deposit waits in the smart contract for its refund to be submitted, which the wallet admin does'] };
     case 'refunded':
       return { step: 'buy-again-ok', lines: ['the deposit was refunded'] };
     case 'failed':

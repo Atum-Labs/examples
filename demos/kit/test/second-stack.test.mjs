@@ -9,7 +9,7 @@ import path from 'node:path';
 import { Interface, Wallet, keccak256, toUtf8Bytes } from 'ethers';
 import { skillCommand } from '../agent/skill-command.mjs';
 import { rawKeyWallet, rawKeySigner } from '../wallets/raw-key/raw-key-wallet.mjs';
-import { rpc } from '../merchants/x402-standard-scheme/x402-send.mjs';
+import { jsonRpc } from '../json-rpc.mjs';
 import { units } from '../text.mjs';
 import { stubWorld, captured, testPurchaseConfig, preparedFor, FULFILLMENT_PROXY_0X1FAF, TEST_SOURCE, PRODUCTION_DEPOSIT_PINS } from './test-support.mjs';
 
@@ -48,7 +48,7 @@ function shellStack(world, { usdcRpc = world.rpcUrl } = {}) {
     purchaseConfig,
     async walletReport(s) {
       const address = wallet.address(purchaseConfig(s));
-      const usdc = BigInt(await rpc(s.SOURCE_RPC_URL, 'eth_call', [{ to: TEST_SOURCE.token, data: erc20.encodeFunctionData('balanceOf', [address]) }, 'latest']));
+      const usdc = BigInt(await jsonRpc(s.SOURCE_RPC_URL, 'eth_call', [{ to: TEST_SOURCE.token, data: erc20.encodeFunctionData('balanceOf', [address]) }, 'latest']));
       return { heading: `wallet ${address} on ${TEST_SOURCE.chainName}`, lines: [`${TEST_SOURCE.symbol} ${units(usdc, TEST_SOURCE.decimals)}`], problems: usdc ? [] : [`the wallet holds no ${TEST_SOURCE.symbol}`] };
     },
   });
@@ -118,7 +118,7 @@ test('the second stack refuses to sign a deposit to an escrow the gateway named,
   t.after(() => world.close());
   const { run } = shellStack(world);
   const { code, text } = await run('buy', world.merchantUrl);
-  assert.match(text, /refusing to sign: the deposit pays 0x000000000000000000000000000000000000dEaD, not the settlement vault 0x815d450F443466d52D3c1fB7a57D74D463D1E6F0/);
+  assert.match(text, /refusing to sign: the deposit pays 0x000000000000000000000000000000000000dEaD, not the escrow contract 0x815d450F443466d52D3c1fB7a57D74D463D1E6F0/);
   assert.doesNotMatch(text, /Deposit signed by/);
   assert.notEqual(code, 0);
   assert.equal(world.requests.some((r) => r.path === '/v1/payments'), false, 'nothing submitted');

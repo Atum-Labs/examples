@@ -117,7 +117,7 @@ test('the agent\'s policy denies the approve, and the wallet\'s policy denies th
 
 test('the wallet\'s policy needs no pins, and the agent\'s refuses to be built without them', () => {
   assert.equal(approvePolicy({ ...params, pins: undefined }).rules.length, 1);
-  assert.throws(() => depositPolicy({ ...params, pins: undefined }), /pins no settlement vault/);
+  assert.throws(() => depositPolicy({ ...params, pins: undefined }), /pins no escrow contract/);
 });
 
 const LABEL = 'the agent\'s policy';

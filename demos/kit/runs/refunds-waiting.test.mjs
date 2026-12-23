@@ -1,9 +1,9 @@
 // Tests for the refunds waiting: which payments status names, and where it saves each refund.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { refundsWaiting, refundFile, statusRefunds } from './refunds-waiting.mjs';
+import { refundsWaiting, refundFile, runDirs, statusRefunds } from './refunds-waiting.mjs';
 
-// A refund_available deposit stays in the settlement vault until someone submits its refund signature, and the
+// A refund_available deposit stays in the smart contract until someone submits its refund signature, and the
 // pay run has stopped watching by then: status names each one.
 test('refundsWaiting lists the payments whose status is refund_available, with their run dir and that status', async () => {
   const runs = [
@@ -34,6 +34,17 @@ test('refundsWaiting also checks payment ids given without a run, once each', as
 
 // The file status saves the refund_available status in (it carries the refund signature), and the
 // line that names it: in the run dir when the payment ran here, in the runs dir otherwise.
+test('runDirs gives each payment the first run that made it, skipping runs with no payment', () => {
+  const payment = (paymentId) => [{ event: 'start' }, { event: 'payment', paymentId }];
+  const dirs = runDirs([
+    { dir: '/r/runs/a', events: payment('0xaa') },
+    { dir: '/r/runs/b', events: [{ event: 'start' }] },
+    { dir: '/r/runs/c', events: payment('0xaa') },
+    { dir: '/r/runs/d', events: payment('0xdd') },
+  ]);
+  assert.deepEqual([...dirs], [['0xaa', '/r/runs/a'], ['0xdd', '/r/runs/d']]);
+});
+
 test('refundFile puts a refund next to its run, or in the runs dir for a payment given by id', () => {
   assert.deepEqual(refundFile({ paymentId: '0xbb', dir: '/r/runs/b' }, '/r/runs'), {
     file: '/r/runs/b/refund-available.json',

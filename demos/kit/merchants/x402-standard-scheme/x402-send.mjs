@@ -6,6 +6,7 @@ import { Interface } from 'ethers';
 import { createPublicClient, defineChain, http } from 'viem';
 import { authorizationProblems, buildPayment, signedTransfer } from '../../../../jobs/x402-make-payments-standard-scheme/src/authorization.ts';
 import { stockVerifier } from '../../../../jobs/x402-make-payments-standard-scheme/src/chain.ts';
+import { jsonRpc } from '../../json-rpc.mjs';
 // Above an approval hold, as GATEWAY_TIMEOUT_MS in atum/atum-gateway.mjs says.
 const RPC_TIMEOUT_MS = 90_000;
 // What a paid answer may hold before the rest is dropped: its status and headers say whether it paid.
@@ -214,17 +215,8 @@ const eip3009Token = new Interface([
   'function version() view returns (string)',
 ]);
 
-/** JSON-RPC with backoff on the rate limits public RPCs answer; anything else throws. */
-export async function rpc(url, method, params = [], attempt = 0) {
-  const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(RPC_TIMEOUT_MS) });
-  const json = res.status === 429 || res.status === 403 ? { error: { message: `HTTP ${res.status}` } } : await res.json();
-  if (!json.error) return json.result;
-  if (attempt < 4 && /limit|rate|429|403|too many/i.test(json.error.message)) {
-    await sleep(500 * 2 ** attempt);
-    return rpc(url, method, params, attempt + 1);
-  }
-  throw new Error(`${method} on ${new URL(url).host}: ${json.error.message}`);
-}
+/** A JSON-RPC call to the merchant's chain `chainName` (json-rpc.mjs). */
+const rpc = (url, method, params, chainName) => jsonRpc(url, method, params, { chainName, timeoutMs: RPC_TIMEOUT_MS });
 
 const chainIdOf = (network) => Number(network.split(':')[1]);
 
@@ -256,18 +248,18 @@ async function firstAnswer(rpcs, fn) {
   throw last;
 }
 
-/** The merchant's chain `network` and its EIP-3009 token `token`, read through `rpcs` in turn. */
-export function evmChain({ network, token, rpcs }) {
+/** The merchant's chain `network` (named `chainName`) and its EIP-3009 token `token`, read through `rpcs` in turn. */
+export function evmChain({ network, chainName = network, token, rpcs }) {
   return {
-    blockTime: () => firstAnswer(rpcs, async (url) => Number((await rpc(url, 'eth_getBlockByNumber', ['latest', false])).timestamp)),
+    blockTime: () => firstAnswer(rpcs, async (url) => Number((await rpc(url, 'eth_getBlockByNumber', ['latest', false], chainName)).timestamp)),
     verifiers: () => rpcs.map((url) => readOnlyVerifier(url, { network })),
     authorizationState: (from, nonce) => firstAnswer(rpcs, async (url) => {
-      const data = await rpc(url, 'eth_call', [{ to: token, data: eip3009Token.encodeFunctionData('authorizationState', [from, nonce]) }, 'latest']);
+      const data = await rpc(url, 'eth_call', [{ to: token, data: eip3009Token.encodeFunctionData('authorizationState', [from, nonce]) }, 'latest'], chainName);
       return eip3009Token.decodeFunctionResult('authorizationState', data)[0];
     }),
     /** The token's EIP-712 name and version, which the merchant's entry must name. */
     tokenDomain: () => firstAnswer(rpcs, async (url) => {
-      const view = async (fn) => eip3009Token.decodeFunctionResult(fn, await rpc(url, 'eth_call', [{ to: token, data: eip3009Token.encodeFunctionData(fn) }, 'latest']))[0];
+      const view = async (fn) => eip3009Token.decodeFunctionResult(fn, await rpc(url, 'eth_call', [{ to: token, data: eip3009Token.encodeFunctionData(fn) }, 'latest'], chainName))[0];
       return { name: await view('name'), version: await view('version') };
     }),
   };

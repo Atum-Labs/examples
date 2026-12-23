@@ -1,10 +1,10 @@
 // The demo wallet's Privy policies: what Privy itself lets each key sign or send, on top of the
-// signer's own checks. The agent's key may sign only Permit2 deposits to the pinned settlement vault;
+// signer's own checks. The agent's key may sign only Permit2 deposits to the pinned escrow contract;
 // the wallet's own policy, which holds for the wallet admin's key, allows only the approve of Permit2.
 // The wallet admin's key owns the wallet and both policies (privy-setup.mjs), so neither the agent's
 // key nor the app secret the agent's requests carry can change them. What the agent can spend is then
-// the Permit2 allowance the wallet admin approves; the policy pins where deposits go (the settlement
-// vault), not which merchant a payment is for.
+// the Permit2 allowance the wallet admin approves; the policy pins where deposits go (the escrow
+// contract), not which merchant a payment is for.
 import { DEPOSIT_TYPED_DATA_TYPES, DEPOSIT_PRIMARY_TYPE, PERMIT2 } from '../../atum/deposit-check.mjs';
 const APPROVE_ABI = [
   {
@@ -28,7 +28,7 @@ const policyOf = (name, rule) => ({ version: '1.0', name, chain_type: 'ethereum'
  * at most `maxDeposit`. Privy denies whatever no rule allows, the approve included.
  */
 export function depositPolicy({ network, token, pins, maxDeposit }) {
-  if (!pins?.escrow || !pins.reserver || !pins.releaser) throw new Error(`the stack pins no settlement vault, reserver and releaser for ${network}`);
+  if (!pins?.escrow || !pins.reserver || !pins.releaser) throw new Error(`the stack pins no escrow contract, reserver and releaser for ${network}`);
   const typedData = { types: DEPOSIT_TYPED_DATA_TYPES, primary_type: DEPOSIT_PRIMARY_TYPE };
   const message = (field, operator, value) => ({ field_source: 'ethereum_typed_data_message', typed_data: typedData, field, operator, value });
   return policyOf('Atum demo agent: Permit2 deposits only', {
